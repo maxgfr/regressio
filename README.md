@@ -77,7 +77,7 @@ import {
 
 // OLS: multiple regression
 const ols = new LinearRegression();
-ols.fit([[1, 2], [3, 4], [5, 6]], [10, 22, 34]);
+ols.fit([[1, 2], [2, 1], [3, 4], [4, 3]], [9, 8, 19, 18]); // y = 1 + 2·x1 + 3·x2
 
 // Polynomial: fit a cubic curve
 const poly = new PolynomialRegression({ degree: 3 });
@@ -200,6 +200,8 @@ The test suite checks the results against published values, not against the libr
 
 - Fewer observations than parameters, or constant and collinear features: `LinearRegression`, `WeightedRegression`, `RobustRegression`, `PolynomialRegression` and `LogisticRegression` throw instead of returning arbitrary coefficients. The penalized models still fit; a statistic that does not exist is `NaN`.
 - A feature counts as collinear when the other features and the intercept explain all but a share `max(1e-12, 10·n·ε)` of its norm (n rows, ε = 2.2e-16). `vif` uses the same limit and returns `Infinity`. Center features whose spread is tiny next to their mean, such as timestamps in milliseconds.
+- `alpha`: `LassoRegression` and `ElasticNet` standardize the features before they apply the penalty (coefficients are returned on the original scale), `RidgeRegression` penalizes the features as given: standardize them first when their scales differ.
+- `aic` and `bic` of the linear models are `n·ln(RSS/n) + 2k` and `n·ln(RSS/n) + k·ln(n)`, without the constant `n·(ln(2π) + 1)`: compare them with each other, not with the values of R's `AIC()` or of statsmodels.
 - Constant target: R² is 0 and the F-test p-value is 1.
 - `fitIntercept: false`: R² and F use uncentered sums of squares, like R and NIST.
 - `WeightedRegression`: weights must be finite and non-negative; the statistics use the weighted residuals.
@@ -321,12 +323,12 @@ regressio ships with a pre-compiled Rust/WASM engine that activates automaticall
 - Diagnostics: correlation matrix, VIF (via correlation matrix inverse)
 - Predictions: bootstrap OLS (1000+ resamples in a single WASM call)
 
-If WASM is unavailable (e.g. unsupported runtime), all operations fall back silently to pure TypeScript.
+If WASM is unavailable (e.g. unsupported runtime), all operations fall back silently to pure TypeScript. The binary loads in the background: calls made before it is ready run in TypeScript, with the same results.
 
 ```typescript
 import { isWasmActive } from 'regressio';
 
-console.log(isWasmActive()); // true if WASM loaded
+console.log(isWasmActive()); // false right after the import, true once WASM has loaded
 
 // Everything just works — WASM is used transparently
 const model = new LinearRegression();
