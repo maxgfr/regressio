@@ -31,7 +31,8 @@ export function imputeMean(X: DataMatrix): DataMatrix {
         count++;
       }
     }
-    means.push(count > 0 ? sum / count : 0);
+    if (count === 0) throw new Error(`Column ${j} has no value to compute a mean from`);
+    means.push(sum / count);
   }
 
   return X.map((row) => row.map((val, j) => (Number.isNaN(val) ? means[j]! : val)));
@@ -49,15 +50,10 @@ export function imputeMedian(X: DataMatrix): DataMatrix {
       const val = X[i]![j]!;
       if (!Number.isNaN(val)) values.push(val);
     }
+    if (values.length === 0) throw new Error(`Column ${j} has no value to compute a median from`);
     values.sort((a, b) => a - b);
     const mid = Math.floor(values.length / 2);
-    medians.push(
-      values.length === 0
-        ? 0
-        : values.length % 2 === 0
-          ? (values[mid - 1]! + values[mid]!) / 2
-          : values[mid]!,
-    );
+    medians.push(values.length % 2 === 0 ? (values[mid - 1]! + values[mid]!) / 2 : values[mid]!);
   }
 
   return X.map((row) => row.map((val, j) => (Number.isNaN(val) ? medians[j]! : val)));

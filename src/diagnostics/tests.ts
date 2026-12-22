@@ -1,6 +1,14 @@
 import { chi2TestPValue, erfc, normalCDF, normalInverseCDF } from "../core/distributions";
+import { norm2 } from "../core/scale";
 import { LinearRegression } from "../models/linear-regression";
 import type { DataMatrix, DataVector, TestResult } from "../types";
+
+/** A missing value would disappear in the comparisons below and leave a sample that looks clean. */
+function validateSample(sample: DataVector): void {
+  if (!sample.every(Number.isFinite)) {
+    throw new Error("The sample must contain only finite numbers");
+  }
+}
 
 /**
  * Durbin-Watson test for autocorrelation in residuals.
@@ -8,16 +16,12 @@ import type { DataMatrix, DataVector, TestResult } from "../types";
  */
 export function durbinWatson(residuals: DataVector): TestResult {
   const n = residuals.length;
-  let num = 0;
-  let den = 0;
-  for (let i = 0; i < n; i++) {
-    den += residuals[i]! * residuals[i]!;
-    if (i > 0) {
-      const diff = residuals[i]! - residuals[i - 1]!;
-      num += diff * diff;
-    }
-  }
-  const statistic = den > 0 ? num / den : 2;
+  if (n < 2) throw new Error("Durbin-Watson requires at least 2 residuals");
+  validateSample(residuals);
+
+  const total = norm2(residuals);
+  const steps = norm2(residuals.slice(1).map((r, i) => r - residuals[i]!));
+  const statistic = total === 0 ? 2 : (steps / total) ** 2;
 
   // Two-sided, from the large-sample law DW ~ N(2, 4/n) under H0 (no autocorrelation).
   // The exact law depends on X and is not computed: on small samples, use the DW tables.
@@ -32,7 +36,10 @@ export function durbinWatson(residuals: DataVector): TestResult {
  */
 export function breuschPagan(X: DataMatrix, residuals: DataVector): TestResult {
   const n = residuals.length;
-  const squaredResiduals = residuals.map((r) => r * r);
+  validateSample(residuals);
+  // R² does not depend on their unit, but the square of a very small residual is zero.
+  const unit = residuals.reduce((max, r) => Math.max(max, Math.abs(r)), 0) || 1;
+  const squaredResiduals = residuals.map((r) => (r / unit) ** 2);
 
   // Regress squared residuals on X
   const auxModel = new LinearRegression();
@@ -58,6 +65,7 @@ const polynomial = (coefficients: number[], x: number) =>
 export function shapiroWilk(data: DataVector): TestResult {
   const n = data.length;
   if (n < 3) throw new Error("Shapiro-Wilk requires at least 3 observations");
+  validateSample(data);
 
   const sorted = [...data].sort((a, b) => a - b);
   if (sorted[0] === sorted[n - 1]) {

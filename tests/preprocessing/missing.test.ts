@@ -84,3 +84,12 @@ describe("imputeMedian", () => {
     expect(result[2]![1]).toBeCloseTo(20, 10); // median of [10, 20, 40] = 20
   });
 });
+
+test("a column without any value cannot be imputed", () => {
+  const X = [
+    [1, Number.NaN],
+    [2, Number.NaN],
+  ];
+  expect(() => imputeMean(X)).toThrow("Column 1 has no value");
+  expect(() => imputeMedian(X)).toThrow("Column 1 has no value");
+});
