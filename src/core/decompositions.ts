@@ -108,9 +108,12 @@ function norm2(x: Float64Array): number {
 
 /**
  * Below this share of a column's norm, what is left of it once the previous columns are
- * projected out is rounding error: the column is a combination of them.
+ * projected out counts as rounding error: the column is a combination of them. Each projection
+ * sums n products, so that error grows with n: up to about 0.4·n·ε for a full set of dummies.
  */
-const RANK_TOLERANCE = 1e-14;
+function rankTolerance(n: number): number {
+  return Math.max(1e-12, 10 * n * Number.EPSILON);
+}
 
 /**
  * Householder reduction of the n×k design matrix `A`, applied to `b` as it goes: the n×n matrix Q
@@ -138,7 +141,7 @@ export function reduceDesign(A: Matrix, b?: ArrayLike<number>): { R: Matrix; Qtb
     const column = columns[j]!;
     const below = column.subarray(j);
     const norm = norm2(below);
-    if (!(norm > RANK_TOLERANCE * norm2(column))) {
+    if (!(norm > rankTolerance(n) * norm2(column))) {
       throw new Error("Matrix is singular or near-singular (constant or collinear features)");
     }
 

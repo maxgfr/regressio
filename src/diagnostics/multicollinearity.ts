@@ -1,4 +1,4 @@
-import { choleskyDecomposition, invertUpperTriangular, svd } from "../core/decompositions";
+import { invertUpperTriangular, reduceDesign, svd } from "../core/decompositions";
 import { engineCorrelationMatrix, engineVIF } from "../core/engine";
 import { Matrix } from "../core/matrix";
 import { isConstantColumn } from "../preprocessing/scaling";
@@ -7,7 +7,9 @@ import type { DataMatrix } from "../types";
 /**
  * Compute Variance Inflation Factor for each feature.
  * VIF_j = 1 / (1 - R²_j) where R²_j is from regressing x_j on all other x's.
- * Equivalently, VIF_j = (C⁻¹)_{jj} where C is the correlation matrix.
+ * Equivalently, VIF_j = (C⁻¹)_{jj} where C is the correlation matrix. C itself is not formed: it
+ * squares the data, so its rounding error hides the difference between an exact combination of
+ * features, which gives Infinity for all of them, and a near one.
  * VIF > 10 signals multicollinearity.
  */
 export function vif(X: DataMatrix): number[] {
@@ -15,24 +17,30 @@ export function vif(X: DataMatrix): number[] {
   const p = X[0]!.length;
   if (p < 2) return [1];
 
-  // WASM fast path — compute VIF via correlation matrix inverse diagonal
+  // WASM fast path — same computation in Rust
   const xFlat = new Float64Array(n * p);
   for (let i = 0; i < n; i++) for (let j = 0; j < p; j++) xFlat[i * p + j] = X[i]![j]!;
   const wasmResult = engineVIF(xFlat, n, p);
   if (wasmResult) return Array.from(wasmResult);
 
-  // TypeScript fallback — C = RᵀR, so (C⁻¹)_jj is the squared norm of row j of R⁻¹
+  // TypeScript fallback — for the design [1, X] = Q·R, VIF_j is the squared norm of row j of R⁻¹
+  // times that of column j of R without the intercept row, the centered sum of squares of x_j.
+  // A constant feature is part of the intercept and inflates nothing.
+  const varying = Array.from({ length: p }, (_, j) => j).filter((j) => !isConstantColumn(X, j));
+  const design = Matrix.fromArray(X.map((row) => [1, ...varying.map((j) => row[j]!)]));
   let R: Matrix;
   try {
-    R = choleskyDecomposition(Matrix.fromArray(correlationMatrix(X))).L.transpose();
+    R = reduceDesign(design).R;
   } catch {
     return new Array<number>(p).fill(Infinity);
   }
-  for (let j = 0; j < p; j++) {
-    if (R.get(j, j) ** 2 <= 1e-15) return new Array<number>(p).fill(Infinity);
-  }
-  const inverse = invertUpperTriangular(R);
-  return inverse.toArray().map((row) => row.reduce((sum, value) => sum + value * value, 0));
+  const rows = invertUpperTriangular(R).toArray();
+  const columns = R.transpose().toArray();
+  const result = new Array<number>(p).fill(1);
+  varying.forEach((feature, i) => {
+    result[feature] = (Math.hypot(...rows[i + 1]!) * Math.hypot(...columns[i + 1]!.slice(1))) ** 2;
+  });
+  return result;
 }
 
 /**

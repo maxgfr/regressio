@@ -55,6 +55,27 @@ for (const [engine, results] of [
       expect(results.logisticConstant).toContain("singular");
       expect(results.ridgeSingular).toContain("positive-definite");
     });
+
+    // Rounding error grows with n: a tolerance that ignores it lets collinear features through.
+    for (const { n, collinear, near } of results.rank) {
+      test(`collinear features are refused at n = ${n}, nearly collinear ones are not`, () => {
+        for (const design of collinear) {
+          expect(design.linear, design.name).toContain("singular");
+          expect(design.logistic, design.name).toContain("singular");
+          expect(design.conditionNumber, design.name).toBe(Infinity);
+          // A constant is collinear with the intercept, not with the other feature.
+          for (const value of design.vif) {
+            if (design.name === "constant") expect(value).toBeCloseTo(1, 10);
+            else expect(value, design.name).toBe(Infinity);
+          }
+        }
+        expect(near.linear[0]! + near.linear[1]!).toBeCloseTo(2, 6);
+        expect(near.logistic.every(Number.isFinite)).toBe(true);
+        for (const value of near.vif) expect(value / near.exactVif).toBeCloseTo(1, 4);
+        expect(near.conditionNumber).toBeGreaterThan(1e6);
+        expect(near.conditionNumber).toBeLessThan(1e9);
+      });
+    }
   });
 }
 

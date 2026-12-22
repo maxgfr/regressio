@@ -199,6 +199,7 @@ const stats = multi.statistics();
 The test suite checks the results against published values, not against the library's own output: the [NIST StRD](https://www.itl.nist.gov/div898/strd/) linear regression datasets (Norris, Pontius, NoInt1, NoInt2, Longley, Wampler1 to 5, and Filip) and closed forms. The Rust and TypeScript engines run the same cases.
 
 - Fewer observations than parameters, or constant and collinear features: `LinearRegression`, `WeightedRegression`, `RobustRegression`, `PolynomialRegression` and `LogisticRegression` throw instead of returning arbitrary coefficients. The penalized models still fit; a statistic that does not exist is `NaN`.
+- A feature counts as collinear when the other features and the intercept explain all but a share `max(1e-12, 10·n·ε)` of its norm (n rows, ε = 2.2e-16). `vif` uses the same limit and returns `Infinity`. Center features whose spread is tiny next to their mean, such as timestamps in milliseconds.
 - Constant target: R² is 0 and the F-test p-value is 1.
 - `fitIntercept: false`: R² and F use uncentered sums of squares, like R and NIST.
 - `WeightedRegression`: weights must be finite and non-negative; the statistics use the weighted residuals.

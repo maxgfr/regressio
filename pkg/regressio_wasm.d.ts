@@ -92,7 +92,8 @@ export function svd(data: Float64Array, rows: number, cols: number): Float64Arra
 export function vector_dot(a: Float64Array, b: Float64Array): number;
 
 /**
- * Compute VIF from X (n × p) via correlation matrix inverse diagonal.
- * VIF_j = (C⁻¹)_{jj} where C is the Pearson correlation matrix.
+ * VIF of each column of X (n × p), all infinite when the columns are collinear.
+ * For the design [1, X] = Q·R, VIF_j is the squared norm of row j of R⁻¹ times that of column j of
+ * R without the intercept row. A constant column is part of the intercept: it is left out, and is 1.
  */
 export function vif(x: Float64Array, n: number, p: number): Float64Array;

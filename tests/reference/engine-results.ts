@@ -5,6 +5,7 @@ import {
   ElasticNet,
   isWasmActive,
   LassoRegression,
+  LinearRegression,
   LogisticRegression,
   Matrix,
   RidgeRegression,
@@ -42,7 +43,77 @@ function attempt(run: () => unknown): unknown {
   }
 }
 
+/** Collinear and nearly collinear designs of n rows, from a fixed linear congruential generator. */
+function designs(n: number) {
+  let state = n;
+  const random = () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return state / 2 ** 32;
+  };
+  const normal = () => Math.sqrt(-2 * Math.log(1 - random())) * Math.cos(2 * Math.PI * random());
+  const rows = Array.from({ length: n }, () => ({
+    a: normal(),
+    b: normal(),
+    noise: normal(),
+    category: Math.floor(random() * 3),
+    label: random() < 0.5 ? 0 : 1,
+  }));
+  return {
+    labels: rows.map((r) => r.label),
+    collinear: {
+      constant: rows.map((r) => [r.a, 0.1]),
+      dummies: rows.map((r) => [0, 1, 2].map((c) => (r.category === c ? 1 : 0))),
+      sum: rows.map((r) => [r.a, r.b, r.a + r.b]),
+      scaled: rows.map((r) => [r.a, 0.3 * r.a]),
+    },
+    near: rows.map((r) => [r.a, r.a + 1e-7 * r.noise]),
+  };
+}
+
+const sizes = [10, 1000, 20_000];
+
+const rank = () =>
+  sizes.map((n) => {
+    const { labels, collinear, near } = designs(n);
+    return {
+      n,
+      collinear: Object.entries(collinear).map(([name, X]) => ({
+        name,
+        linear: attempt(() => new LinearRegression().fit(X, labels).coefficients),
+        logistic: attempt(() => new LogisticRegression().fit(X, labels).coefficients),
+        vif: vif(X),
+        conditionNumber: conditionNumber(X.map((row) => [1, ...row])),
+      })),
+      near: {
+        linear: new LinearRegression().fit(
+          near,
+          near.map(([a]) => 1 + 2 * a!),
+        ).coefficients,
+        logistic: new LogisticRegression().fit(near, labels).coefficients,
+        vif: vif(near),
+        // 1/(1 − r²) for a and a + d, from the deviations of d around its regression on a
+        exactVif: nearVif(near),
+        conditionNumber: conditionNumber(near),
+      },
+    };
+  });
+
+/** VIF of a and c = a + d, computed on d = c − a so that nothing cancels. */
+function nearVif(X: number[][]): number {
+  const mean = (v: number[]) => v.reduce((sum, x) => sum + x, 0) / v.length;
+  const center = (v: number[]) => {
+    const m = mean(v);
+    return v.map((x) => x - m);
+  };
+  const dot = (u: number[], v: number[]) => u.reduce((sum, x, i) => sum + x * v[i]!, 0);
+  const a = center(X.map((row) => row[0]!));
+  const c = center(X.map((row) => row[1]!));
+  const d = center(X.map((row) => row[1]! - row[0]!));
+  return dot(c, c) / (dot(d, d) - dot(a, d) ** 2 / dot(a, a));
+}
+
 const compute = () => ({
+  rank: rank(),
   conditionNumber: conditionNumber([
     [2, 1],
     [1, 2],

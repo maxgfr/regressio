@@ -28,8 +28,10 @@ fn norm2(x: &[f64]) -> f64 {
 }
 
 /// Below this share of a column's norm, what is left of it once the previous columns are projected
-/// out is rounding error (same value as RANK_TOLERANCE in decompositions.ts).
-const RANK_TOLERANCE: f64 = 1e-14;
+/// out counts as rounding error, which grows with m (same as rankTolerance in decompositions.ts).
+fn rank_tolerance(m: usize) -> f64 {
+    (10.0 * m as f64 * f64::EPSILON).max(1e-12)
+}
 
 /// Whether every value of column j is the same. Its computed deviation cannot tell: rounding of the
 /// mean leaves it above zero, and a column in tiny units has a real one just as small.
@@ -114,9 +116,10 @@ fn qr_decompose_internal(data: &[f64], m: usize, n: usize) -> (Vec<f64>, Vec<f64
     (q, r)
 }
 
-/// QR solve Ax=b without forming Q: apply Householder reflections to b directly.
-/// Returns None if singular. O(mn) instead of O(m²).
-fn qr_solve_internal(a_data: &[f64], b_data: &[f64], m: usize, n: usize) -> Option<Vec<f64>> {
+/// Householder reduction of the m×n matrix A, applied to b as it goes, without forming Q. Returns
+/// R (its first n rows, row-major with n columns) and Qᵀb, or None when a column is a combination
+/// of the others. O(mn²) instead of O(m²n).
+fn reduce_design(a_data: &[f64], b_data: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>)> {
     if m < n { return None; }
 
     let mut r = a_data.to_vec();
@@ -130,7 +133,7 @@ fn qr_solve_internal(a_data: &[f64], b_data: &[f64], m: usize, n: usize) -> Opti
         // below the diagonal with where it started.
         let column: Vec<f64> = (0..m).map(|i| r[i * n + k]).collect();
         let x_norm = norm2(&column[k..]);
-        if !(x_norm > RANK_TOLERANCE * norm2(&column)) { return None; }
+        if !(x_norm > rank_tolerance(m) * norm2(&column)) { return None; }
 
         let alpha = if r[k * n + k] >= 0.0 { -x_norm } else { x_norm };
 
@@ -157,6 +160,14 @@ fn qr_solve_internal(a_data: &[f64], b_data: &[f64], m: usize, n: usize) -> Opti
             qtb[k + i] -= 2.0 * v[i] * dot;
         }
     }
+
+    r.truncate(n * n);
+    Some((r, qtb))
+}
+
+/// Coefficients minimising ‖Ax − b‖, or None when A does not determine them.
+fn qr_solve_internal(a_data: &[f64], b_data: &[f64], m: usize, n: usize) -> Option<Vec<f64>> {
+    let (r, qtb) = reduce_design(a_data, b_data, m, n)?;
 
     // Back substitution: R[0:n, 0:n] * x = qtb[0:n]
     let mut x = vec![0.0; n];
@@ -778,52 +789,40 @@ pub fn bootstrap_ols(
     result
 }
 
-/// Compute VIF from X (n × p) via correlation matrix inverse diagonal.
-/// VIF_j = (C⁻¹)_{jj} where C is the Pearson correlation matrix.
+/// VIF of each column of X (n × p), all infinite when the columns are collinear.
+/// For the design [1, X] = Q·R, VIF_j is the squared norm of row j of R⁻¹ times that of column j of
+/// R without the intercept row. A constant column is part of the intercept: it is left out, and is 1.
 #[wasm_bindgen]
 pub fn vif(x: &[f64], n: usize, p: usize) -> Vec<f64> {
     if p < 2 { return vec![1.0]; }
-    let corr = correlation_internal(x, n, p);
+    let varying: Vec<usize> = (0..p).filter(|&j| !is_constant_column(x, n, p, j)).collect();
+    let k = varying.len() + 1;
+    let mut design = Vec::with_capacity(n * k);
+    for i in 0..n {
+        design.push(1.0);
+        design.extend(varying.iter().map(|&j| x[i * p + j]));
+    }
+    let Some((r, _)) = reduce_design(&design, &vec![0.0; n], n, k) else {
+        return vec![f64::INFINITY; p];
+    };
 
-    // Cholesky decomposition of correlation matrix
-    let mut l = vec![0.0; p * p];
-    for j in 0..p {
-        let mut sum = 0.0;
-        for kk in 0..j { sum += l[j * p + kk] * l[j * p + kk]; }
-        let diag = corr[j * p + j] - sum;
-        if diag <= 1e-15 {
-            return vec![f64::INFINITY; p]; // not positive definite
-        }
-        l[j * p + j] = diag.sqrt();
-        for i in (j + 1)..p {
-            let mut s = 0.0;
-            for kk in 0..j { s += l[i * p + kk] * l[j * p + kk]; }
-            l[i * p + j] = (corr[i * p + j] - s) / l[j * p + j];
+    // R⁻¹ column by column via back substitution
+    let mut inverse = vec![0.0; k * k];
+    for j in 0..k {
+        for i in (0..=j).rev() {
+            let mut sum = if i == j { 1.0 } else { 0.0 };
+            for c in (i + 1)..=j { sum -= r[i * k + c] * inverse[c * k + j]; }
+            inverse[i * k + j] = sum / r[i * k + i];
         }
     }
 
-    // Compute L⁻¹ column by column via forward substitution
-    let mut l_inv = vec![0.0; p * p];
-    for j in 0..p {
-        for i in 0..p {
-            let rhs = if i == j { 1.0 } else { 0.0 };
-            let mut sum = rhs;
-            for kk in 0..i { sum -= l[i * p + kk] * l_inv[kk * p + j]; }
-            l_inv[i * p + j] = sum / l[i * p + i];
-        }
+    let mut result = vec![1.0; p];
+    for (i, &feature) in varying.iter().enumerate() {
+        let j = i + 1;
+        let column: Vec<f64> = (1..=j).map(|row| r[row * k + j]).collect();
+        result[feature] = (norm2(&inverse[j * k..(j + 1) * k]) * norm2(&column)).powi(2);
     }
-
-    // VIF_j = (C⁻¹)_{jj} = Σ_k (L⁻¹[k,j])²
-    let mut vif_result = vec![0.0; p];
-    for j in 0..p {
-        let mut sum = 0.0;
-        for kk in 0..p {
-            sum += l_inv[kk * p + j] * l_inv[kk * p + j];
-        }
-        vif_result[j] = sum;
-    }
-
-    vif_result
+    result
 }
 
 /// Full IRLS (Newton-Raphson) for binary logistic regression.
