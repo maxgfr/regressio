@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
   bootstrapCoefficients,
+  confidenceInterval,
   durbinWatson,
   ElasticNet,
   LassoRegression,
   LinearRegression,
   PolynomialRegression,
+  predictionInterval,
   RidgeRegression,
   RobustRegression,
   residualDiagnostics,
@@ -30,6 +32,48 @@ function expectRelative(actual: number, expected: number, tolerance: number) {
   const error = Math.abs(actual - expected) / Math.abs(expected);
   expect(error, `${actual} instead of ${expected}`).toBeLessThan(tolerance);
 }
+
+describe("simple linear regression", () => {
+  // x̄ = 3 and Sxx = 10; the residuals of y = 0.05 + 1.99·x are 0.06, -0.13, 0.18, -0.21 and 0.1
+  const x = [1, 2, 3, 4, 5];
+  const y = [2.1, 3.9, 6.2, 7.8, 10.1];
+  const residuals = [0.06, -0.13, 0.18, -0.21, 0.1];
+  const s = Math.sqrt(0.107 / 3);
+
+  test("95% confidence intervals: estimate ± t(0.975, 3)·SE", () => {
+    const t = 3.182446305284263;
+    const [intercept, slope] = new LinearRegression().fit(x, y).statistics().confidenceIntervals;
+    const slopeMargin = t * s * Math.sqrt(1 / 10);
+    const interceptMargin = t * s * Math.sqrt(1 / 5 + 9 / 10);
+    expectRelative(slope![0], 1.99 - slopeMargin, 1e-9);
+    expectRelative(slope![1], 1.99 + slopeMargin, 1e-9);
+    expectRelative(intercept![0], 0.05 - interceptMargin, 1e-9);
+    expectRelative(intercept![1], 0.05 + interceptMargin, 1e-9);
+  });
+
+  test("leverage, studentized residuals and Cook's distance", () => {
+    const X = x.map((value) => [value]);
+    const yHat = new LinearRegression().fit(x, y).predict(x);
+    const diagnostics = residualDiagnostics(X, y, yHat);
+    for (const [i, h] of [0.6, 0.3, 0.2, 0.3, 0.6].entries()) {
+      const studentized = residuals[i]! / (s * Math.sqrt(1 - h));
+      expectRelative(diagnostics.leverage[i]!, h, 1e-9);
+      expectRelative(diagnostics.studentized[i]!, studentized, 1e-9);
+      expectRelative(diagnostics.cooksDistance[i]!, (studentized ** 2 * h) / (2 * (1 - h)), 1e-9);
+    }
+  });
+
+  test("intervals of a prediction at x = 6", () => {
+    const X = x.map((value) => [value]);
+    const model = new LinearRegression().fit(x, y);
+    const t = 3.182446305284263;
+    const args = [X, y, model.predict(x), [[6]], model.predict([6])] as const;
+    const [mean] = confidenceInterval(...args);
+    const [single] = predictionInterval(...args);
+    expectRelative(mean!.upper, 11.99 + t * s * Math.sqrt(1 / 5 + 9 / 10), 1e-9);
+    expectRelative(single!.upper, 11.99 + t * s * Math.sqrt(1 + 1 / 5 + 9 / 10), 1e-9);
+  });
+});
 
 describe("tail probabilities", () => {
   test("erf and erfc (NIST DLMF table 7.23)", () => {
