@@ -127,7 +127,7 @@ export function normalInverseCDF(p: number, mu = 0, sigma = 1): number {
       (1 + t * (1.432788 + t * (0.189269 + t * 0.001308)));
   for (let i = 0; i < 3; i++) {
     const step = (0.5 * erfc(z / Math.SQRT2) - tail) / normalPDF(z);
-    z += step / (1 + (z * step) / 2);
+    z += step / (1 - (z * step) / 2);
   }
   return mu + sigma * (p < 0.5 ? -z : z);
 }
