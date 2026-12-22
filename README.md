@@ -1,6 +1,6 @@
 # regressio
 
-Zero-dependency TypeScript regression, classification & statistics library with full statistical outputs, diagnostics, and preprocessing. Ships with an optional Rust/WASM engine for accelerated linear algebra.
+Zero-dependency TypeScript regression, classification & statistics library with full statistical outputs, diagnostics, and preprocessing. Ships with an optional Rust/WASM engine for the iterative and resampling methods.
 
 [Open the live browser proof suite](https://maxgfr.github.io/regressio/) to run all 36 public exports against synthetic datasets, inspect fitted traces and diagnostics, and confirm the WebAssembly engine is active.
 
@@ -35,7 +35,7 @@ console.log(model.summary());     // R-style formatted summary table
 | Model | Class | What it does |
 |-------|-------|--------------|
 | **OLS** | `LinearRegression` | Fits a linear relationship between features and target using Ordinary Least Squares solved via QR decomposition. The foundational regression method. |
-| **Polynomial** | `PolynomialRegression` | Fits non-linear curves by expanding a single feature into polynomial terms (x, x², x³, ...) then applying OLS. |
+| **Polynomial** | `PolynomialRegression` | Fits non-linear curves by expanding a single feature into polynomial terms (x, x², x³, ...) then applying OLS. The terms are computed around the mean of x, so years or timestamps can be used as they are; the coefficients are those of x. |
 | **Ridge (L2)** | `RidgeRegression` | Adds an L2 penalty (sum of squared coefficients) to OLS to handle multicollinearity and prevent overfitting. Shrinks coefficients toward zero but never exactly to zero. |
 | **Lasso (L1)** | `LassoRegression` | Adds an L1 penalty (sum of absolute coefficients) via coordinate descent. Forces some coefficients to exactly zero, performing automatic feature selection. |
 | **Elastic Net** | `ElasticNet` | Combines L1 and L2 penalties. Balances Lasso's feature selection with Ridge's stability for correlated features. |
@@ -47,7 +47,7 @@ console.log(model.summary());     // R-style formatted summary table
 | Model | Class | What it does |
 |-------|-------|--------------|
 | **Logistic** | `LogisticRegression` | Binary classification (0/1). Models the probability of class membership using a sigmoid function, fitted via Newton-Raphson/IRLS. |
-| **Multiclass Logistic** | `MulticlassLogisticRegression` | Extends logistic regression to K classes using softmax. Fitted via gradient descent on the cross-entropy loss. |
+| **Multiclass Logistic** | `MulticlassLogisticRegression` | Extends logistic regression to K classes using softmax. Fitted via gradient descent on the cross-entropy loss, on features scaled internally to unit spread. |
 | **K-Nearest Neighbors** | `KNearestNeighbors` | Non-parametric method. Predicts by majority vote (classification) or mean (regression) of the k closest training points. Supports Euclidean and Manhattan distances. |
 
 ### Neural Network
@@ -199,7 +199,11 @@ const stats = multi.statistics();
 The test suite checks the results against published values, not against the library's own output: the [NIST StRD](https://www.itl.nist.gov/div898/strd/) linear regression datasets (Norris, Pontius, NoInt1, NoInt2, Longley, Wampler1 to 5, and Filip) and closed forms. The Rust and TypeScript engines run the same cases.
 
 - Fewer observations than parameters, or constant and collinear features: `LinearRegression`, `WeightedRegression`, `RobustRegression`, `PolynomialRegression` and `LogisticRegression` throw instead of returning arbitrary coefficients. The penalized models still fit; a statistic that does not exist is `NaN`.
-- A feature counts as collinear when the other features and the intercept explain all but a share `max(1e-12, 10·n·ε)` of its norm (n rows, ε = 2.2e-16). `vif` uses the same limit and returns `Infinity`. Center features whose spread is tiny next to their mean, such as timestamps in milliseconds.
+- Features are centered (the intercept absorbs the shift) and scaled before every fit, interval and diagnostic: their origin, their units and their order do not change the result. There is no need to center timestamps by hand. Without an intercept nothing can absorb a shift: only the scale and the order are free.
+- Features are refused as collinear when columns that differ from them by rounding error could be exactly dependent: a share `max(1e-12, 10·n·ε)` of the spread of each column, plus `2·ε` of its magnitude for the digits that the data themselves have lost (n rows, ε = 2.2e-16). `vif` uses the same rule and returns `Infinity`. The hardest NIST design (Filip) stays 300 times below the limit.
+- A fit that throws leaves the model as it was: the previous fit is still there.
+- The tolerance of `LogisticRegression` applies to the coefficients of the scaled features, the one of `RobustRegression` to the change of the predictions, as a share of the residual scale.
+- `durbinWatson`, `shapiroWilk`, `breuschPagan`, `vif`, `correlationMatrix`, `conditionNumber`, `leverage` and `standardize` throw on `NaN` and infinite values: use `dropMissing`, `imputeMean` or `imputeMedian` first.
 - `alpha`: `LassoRegression` and `ElasticNet` standardize the features before they apply the penalty (coefficients are returned on the original scale), `RidgeRegression` penalizes the features as given: standardize them first when their scales differ.
 - `aic` and `bic` of the linear models are `n·ln(RSS/n) + 2k` and `n·ln(RSS/n) + k·ln(n)`, without the constant `n·(ln(2π) + 1)`: compare them with each other, not with the values of R's `AIC()` or of statsmodels.
 - Constant target: R² is 0 and the F-test p-value is 1.
@@ -313,26 +317,21 @@ console.log(C.transpose().toArray());
 
 ## WASM Acceleration
 
-regressio ships with a pre-compiled Rust/WASM engine that activates automatically — no configuration needed. When the WASM binary is available, heavy computations are dispatched to compiled Rust code for significantly faster execution.
+regressio ships with a pre-compiled Rust/WASM engine that activates automatically — no configuration needed. It takes over the operations that iterate over the data many times; the others run in TypeScript, whether the engine is active or not.
 
-**Accelerated operations:**
-- Matrix: multiply, transpose, add, subtract, scale, dot product, norm, determinant
-- Decompositions: QR, Cholesky, SVD, eigenvalues (tridiagonal QL)
-- Solvers: forward/back substitution
-- Models: Lasso/Elastic Net coordinate descent, logistic regression IRLS, softmax, KNN distance matrices
-- Diagnostics: correlation matrix, VIF (via correlation matrix inverse)
-- Predictions: bootstrap OLS (1000+ resamples in a single WASM call)
+- **In Rust once the engine is active:** `LassoRegression` and `ElasticNet` (coordinate descent), `LogisticRegression` (IRLS), `MulticlassLogisticRegression` (matrix products and softmax), `KNearestNeighbors` (distances), `bootstrapCoefficients` (all resamples in one call), `vif`, `correlationMatrix`, `conditionNumber` (SVD), and the `Matrix` operations multiply, transpose, add, subtract, scale, dot, norm and determinant.
+- **In TypeScript:** `LinearRegression`, `PolynomialRegression`, `RidgeRegression`, `WeightedRegression`, `RobustRegression` and `NeuralNetwork`, the statistics of every model, the residual diagnostics and tests, the intervals and the preprocessing.
 
 If WASM is unavailable (e.g. unsupported runtime), all operations fall back silently to pure TypeScript. The binary loads in the background: calls made before it is ready run in TypeScript, with the same results.
 
 ```typescript
-import { isWasmActive } from 'regressio';
+import { isWasmActive, LassoRegression } from 'regressio';
 
 console.log(isWasmActive()); // false right after the import, true once WASM has loaded
 
-// Everything just works — WASM is used transparently
-const model = new LinearRegression();
-model.fit(X, y); // QR decomposition runs in Rust
+// Nothing to change in the code: the same call runs in Rust once the engine is active
+const model = new LassoRegression({ alpha: 0.1 });
+model.fit(X, y); // coordinate descent runs in Rust
 ```
 
 ### Rebuilding WASM

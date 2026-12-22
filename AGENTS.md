@@ -15,7 +15,7 @@ regressio is a zero-dependency TypeScript regression & statistics library with a
 
 Default to using Bun instead of Node.js.
 
-- Use `bun test` to run the 325 tests across 30 files
+- Use `bun run test` to run the 486 tests across 33 files
 - Use `bun run build:wasm` to recompile Rust to WASM
 - Use `bun run build` (= `bun run build:ts`) to build the TS library via bunup
 - Use `bun run check` to lint + test
@@ -25,7 +25,8 @@ Default to using Bun instead of Node.js.
 
 ```
 src/
-  core/           engine.ts (WASM dispatch), matrix.ts, decompositions.ts, distributions.ts
+  core/           engine.ts (WASM dispatch), design.ts (least squares and rank decision), scale.ts
+                  (norms, centering), matrix.ts, decompositions.ts, distributions.ts
   models/         base.ts + 10 model files
   diagnostics/    residuals.ts, multicollinearity.ts, tests.ts
   preprocessing/  scaling.ts, features.ts, encoding.ts, missing.ts
@@ -39,4 +40,7 @@ tests/            Test files mirroring src/ structure, and reference/ (NIST StRD
 
 - All regression models extend `BaseRegression` (except LogisticRegression, MulticlassLogisticRegression, KNN, NeuralNetwork which are standalone)
 - Engine dispatch: each engine function returns `Float64Array | null` — null means WASM unavailable, caller falls back to TypeScript
+- Every least-squares fit goes through `LinearDesign` (`core/design.ts`), which centers and scales the columns before it decides the rank; `Design` in `rust/src/lib.rs` is the same algorithm. Change both together: `tests/reference/engine-parity.test.ts` compares them
+- `fit()` computes everything first and replaces the state of the model at the end, so a fit that throws keeps the previous one
+- Only the operations listed in the README run in Rust; `tests/reference/wasm-usage.test.ts` traces them
 - Matrix class uses `Float64Array` in row-major order; all decompositions work on this format
