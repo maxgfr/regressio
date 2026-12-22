@@ -6,7 +6,7 @@ export class SingularDesignError extends Error {
   /** How far over the limit of 1 the design is (see {@link LinearDesign}). */
   readonly dependence: number;
 
-  constructor(dependence = Number.POSITIVE_INFINITY) {
+  constructor(dependence: number = Number.POSITIVE_INFINITY) {
     super("Matrix is singular or near-singular (constant or collinear features)");
     this.dependence = dependence;
   }
