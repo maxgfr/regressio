@@ -38,6 +38,12 @@ export function validatePenalty(alpha: number): void {
   }
 }
 
+export function validateCount(name: string, value: number): void {
+  if (!(Number.isInteger(value) && value > 0)) {
+    throw new Error(`${name} must be a positive integer (got ${value})`);
+  }
+}
+
 export function validateFeatureCount(X: DataMatrix, expectedFeatures: number): void {
   const actualFeatures = X[0]!.length;
   if (actualFeatures !== expectedFeatures) {

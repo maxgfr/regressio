@@ -195,7 +195,7 @@ describe("VIF optimization", () => {
 // -----------------------------------------------------------------------
 describe("bootstrap aggregation", () => {
   test("bootstrap with multiple features", () => {
-    const X = Array.from({ length: 30 }, (_, i) => [i, i * 2 + 1]);
+    const X = Array.from({ length: 30 }, (_, i) => [i, (i * 7) % 11]);
     const y = X.map(([a, b]) => 3 * a! + 2 * b! + 5);
 
     const result = bootstrapCoefficients(X, y, 200);
@@ -203,6 +203,9 @@ describe("bootstrap aggregation", () => {
     expect(result.coefficients.length).toBe(3);
     expect(result.standardErrors.length).toBe(3);
     expect(result.confidenceIntervals.length).toBe(3);
+    for (const [j, expected] of [5, 3, 2].entries()) {
+      expect(result.coefficients[j]).toBeCloseTo(expected, 8);
+    }
 
     // All SEs should be finite and non-negative
     for (const se of result.standardErrors) {

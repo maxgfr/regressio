@@ -2,6 +2,7 @@ import { engineEuclideanDistances, engineManhattanDistances } from "../core/engi
 import type { DataInput, DataMatrix, DataVector } from "../types";
 import {
   normalizeModelInput,
+  validateCount,
   validateFeatureCount,
   validateFeatureVector,
   validateTargets,
@@ -31,6 +32,7 @@ export class KNearestNeighbors {
 
   constructor(options: KNNOptions = {}) {
     this._k = options.k ?? 5;
+    validateCount("k", this._k);
     this._distance = options.distance ?? "euclidean";
     this._mode = options.mode ?? "classification";
   }

@@ -1,4 +1,5 @@
 import { engineBootstrapOLS } from "../core/engine";
+import { normalizeModelInput, validateCount, validateTargets } from "../models/input-validation";
 import { LinearRegression } from "../models/linear-regression";
 import type { BootstrapResult, DataMatrix, DataVector } from "../types";
 
@@ -6,6 +7,7 @@ import type { BootstrapResult, DataMatrix, DataVector } from "../types";
  * Bootstrap confidence intervals on regression coefficients.
  * Resamples with replacement, refits the model nBootstrap times.
  * Returns mean coefficients, empirical CIs (percentile method), and bootstrap SEs.
+ * Resamples that cannot be fitted are left out; throws when fewer than two can be.
  */
 export function bootstrapCoefficients(
   X: DataMatrix,
@@ -14,6 +16,10 @@ export function bootstrapCoefficients(
   alpha = 0.05,
   fitIntercept = true,
 ): BootstrapResult {
+  validateCount("nBootstrap", nBootstrap);
+  normalizeModelInput(X);
+  validateTargets(y, X.length);
+
   const n = X.length;
   const p = X[0]!.length;
   const nParams = p + (fitIntercept ? 1 : 0);
@@ -85,19 +91,18 @@ function aggregateBootstrapArrays(
   nParams: number,
   alpha: number,
 ): BootstrapResult {
+  if (allCoeffs[0]!.length < 2) {
+    throw new Error(
+      `Only ${allCoeffs[0]!.length} bootstrap resamples could be fitted, at least 2 are needed: check for constant or collinear features, add observations or raise nBootstrap`,
+    );
+  }
+
   const coefficients: number[] = [];
   const confidenceIntervals: [number, number][] = [];
   const standardErrors: number[] = [];
 
   for (let j = 0; j < nParams; j++) {
     const samples = allCoeffs[j]!;
-    if (samples.length === 0) {
-      coefficients.push(0);
-      confidenceIntervals.push([0, 0]);
-      standardErrors.push(0);
-      continue;
-    }
-
     const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
     coefficients.push(mean);
 

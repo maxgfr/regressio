@@ -39,4 +39,22 @@ describe("bootstrapCoefficients", () => {
     const result = bootstrapCoefficients(X, y, 50, 0.05, false);
     expect(result.coefficients.length).toBe(1); // just the slope
   });
+
+  test("rejects a number of resamples that is not a positive integer", () => {
+    for (const value of [0, -5, 2.5, Number.NaN]) {
+      expect(() => bootstrapCoefficients(X, y, value)).toThrow(
+        `nBootstrap must be a positive integer (got ${value})`,
+      );
+    }
+  });
+
+  test("throws instead of returning zeros when no resample can be fitted", () => {
+    const collinear = X.map(([x]) => [x!, 2 * x!]);
+    expect(() => bootstrapCoefficients(collinear, y, 50)).toThrow("collinear");
+  });
+
+  test("rejects missing targets and non-finite values", () => {
+    expect(() => bootstrapCoefficients(X, y.slice(1), 50)).toThrow("X has 10 rows but y has 9");
+    expect(() => bootstrapCoefficients([[1], [Number.NaN], [3]], [1, 2, 3], 50)).toThrow("finite");
+  });
 });

@@ -136,6 +136,22 @@ describe("prediction feature guards", () => {
   }
 });
 
+describe("option guards", () => {
+  for (const value of [0, -1, 1.5, Number.NaN]) {
+    test(`KNearestNeighbors rejects k=${value}`, () => {
+      expect(() => new KNearestNeighbors({ k: value })).toThrow(
+        `k must be a positive integer (got ${value})`,
+      );
+    });
+
+    test(`NeuralNetwork rejects units=${value}`, () => {
+      expect(() => new NeuralNetwork({ layers: [{ units: 4 }, { units: value }] })).toThrow(
+        `units must be a positive integer (got ${value})`,
+      );
+    });
+  }
+});
+
 describe("training data guards", () => {
   test("regression rejects ragged matrices", () => {
     expect(() => new LinearRegression().fit([[1, 2], [3]], [1, 2])).toThrow("columns");

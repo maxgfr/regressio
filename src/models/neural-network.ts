@@ -1,5 +1,10 @@
 import type { DataInput, DataVector } from "../types";
-import { normalizeModelInput, validateFeatureCount, validateTargets } from "./input-validation";
+import {
+  normalizeModelInput,
+  validateCount,
+  validateFeatureCount,
+  validateTargets,
+} from "./input-validation";
 
 export type ActivationFunction = "relu" | "sigmoid" | "tanh" | "linear" | "softmax";
 
@@ -44,6 +49,7 @@ export class NeuralNetwork {
   private _nFeatures = 0;
 
   constructor(options: NeuralNetworkOptions) {
+    for (const { units } of options.layers) validateCount("units", units);
     this._learningRate = options.learningRate ?? 0.01;
     this._epochs = options.epochs ?? 100;
     this._task = options.task ?? "regression";
