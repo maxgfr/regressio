@@ -22,9 +22,9 @@ import { LinearRegression } from 'regressio';
 const model = new LinearRegression();
 model.fit([1, 2, 3, 4, 5], [2.1, 3.9, 6.2, 7.8, 10.1]);
 
-console.log(model.coefficients);  // [2.02]
-console.log(model.intercept);     // 0.06
-console.log(model.predict([6]));  // [12.18]
+console.log(model.coefficients);  // [1.99]
+console.log(model.intercept);     // 0.05
+console.log(model.predict([6]));  // [11.99]
 console.log(model.summary());     // R-style formatted summary table
 ```
 
@@ -172,8 +172,8 @@ const stats = model.statistics();
 console.log(model.summary());
 // Coefficients:
 //                 Estimate    Std. Error  t value   Pr(>|t|)
-// (Intercept)     0.0600      0.1200      0.50      0.6300
-// x1              2.0200      0.0400      50.20     0.0000 ***
+// (Intercept)     0.0500      0.1981      0.25      0.8170
+// x1              1.9900      0.0597      33.32     0.0001 ***
 // ---
 // Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1
 ```
@@ -193,6 +193,15 @@ const stats = multi.statistics();
 // { accuracy, precision (per class), recall (per class),
 //   nClasses, logLikelihood }
 ```
+
+### Accuracy and degenerate input
+
+The test suite checks the results against published values, not against the library's own output: the [NIST StRD](https://www.itl.nist.gov/div898/strd/) linear regression datasets (Norris, Pontius, NoInt1, NoInt2, Longley, Wampler1 to 5, and Filip) and closed forms. The Rust and TypeScript engines run the same cases.
+
+- Fewer observations than parameters, or constant and collinear features: `LinearRegression`, `WeightedRegression`, `RobustRegression`, `PolynomialRegression` and `LogisticRegression` throw instead of returning arbitrary coefficients. The penalized models still fit; a statistic that does not exist is `NaN`.
+- Constant target: R² is 0 and the F-test p-value is 1.
+- `fitIntercept: false`: R² and F use uncentered sums of squares, like R and NIST.
+- `WeightedRegression`: weights must be finite and non-negative; the statistics use the weighted residuals.
 
 ## Diagnostics
 
