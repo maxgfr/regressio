@@ -1,4 +1,4 @@
-import { qrDecomposition, solveQR } from "../core/decompositions";
+import { leastSquares } from "../core/decompositions";
 import { engineIRLSLogistic } from "../core/engine";
 import { Matrix } from "../core/matrix";
 import type {
@@ -9,6 +9,8 @@ import type {
   LogisticOptions,
 } from "../types";
 import { normalizeModelInput, validateFeatureCount, validateTargets } from "./input-validation";
+
+const COLLINEAR = "Matrix is singular or near-singular (constant or collinear features)";
 
 export class LogisticRegression {
   private _coefficients: number[] = [];
@@ -73,6 +75,7 @@ export class LogisticRegression {
       this._tolerance,
     );
     if (wasmBeta) {
+      if (wasmBeta.some(Number.isNaN)) throw new Error(COLLINEAR);
       const betaArray = Array.from(wasmBeta);
       if (this._fitIntercept) {
         this._intercept = betaArray[0]!;
@@ -111,21 +114,28 @@ export class LogisticRegression {
       }
 
       const XW = Matrix.zeros(n, k);
-      const zW = Matrix.zeros(n, 1);
+      const zW = new Float64Array(n);
       for (let i = 0; i < n; i++) {
         for (let j = 0; j < k; j++) {
           XW.set(i, j, Xdesign[i]![j]! * sqrtW[i]!);
         }
-        zW.set(i, 0, z[i]! * sqrtW[i]!);
+        zW[i] = z[i]! * sqrtW[i]!;
       }
 
-      const { Q, R } = qrDecomposition(XW);
-      const betaNew = solveQR(Q, R, zW);
+      let betaNew: number[];
+      try {
+        betaNew = leastSquares(XW, zW);
+      } catch {
+        // The first weights are uniform, so the features themselves are collinear. Later on it is
+        // the classes that are separated: the weights vanish and the last estimate stands.
+        if (iter === 0) throw new Error(COLLINEAR);
+        break;
+      }
 
       let maxChange = 0;
       for (let j = 0; j < k; j++) {
-        maxChange = Math.max(maxChange, Math.abs(betaNew.get(j, 0) - beta[j]!));
-        beta[j] = betaNew.get(j, 0);
+        maxChange = Math.max(maxChange, Math.abs(betaNew[j]! - beta[j]!));
+        beta[j] = betaNew[j]!;
       }
 
       if (maxChange < this._tolerance) break;

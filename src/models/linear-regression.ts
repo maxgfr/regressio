@@ -1,4 +1,4 @@
-import { qrDecomposition, solveQR } from "../core/decompositions";
+import { leastSquares } from "../core/decompositions";
 import { Matrix } from "../core/matrix";
 import type { BaseModelOptions, DataInput, DataVector } from "../types";
 import { BaseRegression } from "./base";
@@ -16,13 +16,7 @@ export class LinearRegression extends BaseRegression {
     this._y = y;
 
     const Xdesign = this._fitIntercept ? this.addInterceptColumn(Xmat) : Xmat;
-    const A = Matrix.fromArray(Xdesign);
-    const b = Matrix.columnVector(y);
-
-    const { Q, R } = qrDecomposition(A);
-    const beta = solveQR(Q, R, b);
-
-    const betaArray = beta.toFlatArray();
+    const betaArray = leastSquares(Matrix.fromArray(Xdesign), y);
     if (this._fitIntercept) {
       this._intercept = betaArray[0]!;
       this._coefficients = betaArray.slice(1);

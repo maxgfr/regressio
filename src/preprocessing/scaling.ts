@@ -1,5 +1,15 @@
 import type { DataMatrix, NormalizationParams, ScalingParams } from "../types";
 
+/**
+ * Whether every value of column `j` is the same. Its computed standard deviation cannot tell: the
+ * rounding error of the mean leaves it at 1e-10 for a column of 1000000.1, and a column measured in
+ * tiny units has a real one just as small.
+ */
+export function isConstantColumn(X: DataMatrix, j: number): boolean {
+  const first = X[0]![j]!;
+  return X.every((row) => row[j] === first);
+}
+
 /** Standardize (z-score): mean=0, std=1. Returns transformed data + params. */
 export function standardize(X: DataMatrix): { transformed: DataMatrix } & ScalingParams {
   const n = X.length;
@@ -15,13 +25,13 @@ export function standardize(X: DataMatrix): { transformed: DataMatrix } & Scalin
 
     let sqSum = 0;
     for (let i = 0; i < n; i++) sqSum += (X[i]![j]! - mean) ** 2;
-    stds.push(Math.sqrt(sqSum / n));
+    stds.push(isConstantColumn(X, j) ? 0 : Math.sqrt(sqSum / n));
   }
 
   const transformed = X.map((row) =>
     row.map((val, j) => {
       const std = stds[j]!;
-      return std > 1e-15 ? (val - means[j]!) / std : 0;
+      return std > 0 ? (val - means[j]!) / std : 0;
     }),
   );
 
@@ -55,7 +65,7 @@ export function normalize(X: DataMatrix): { transformed: DataMatrix } & Normaliz
   const transformed = X.map((row) =>
     row.map((val, j) => {
       const range = maxs[j]! - mins[j]!;
-      return range > 1e-15 ? (val - mins[j]!) / range : 0;
+      return range > 0 ? (val - mins[j]!) / range : 0;
     }),
   );
 

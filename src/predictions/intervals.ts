@@ -1,4 +1,4 @@
-import { backSubstitution, qrDecomposition } from "../core/decompositions";
+import { invertUpperTriangular, reduceDesign } from "../core/decompositions";
 import { tInverseCDF } from "../core/distributions";
 import { Matrix } from "../core/matrix";
 import type { DataMatrix, DataVector, PredictionInterval } from "../types";
@@ -79,17 +79,7 @@ function computeBase(X: DataMatrix, y: DataVector, yHat: DataVector, fitIntercep
   const s = Math.sqrt(rss / df);
 
   // (X^T X)^{-1} via QR
-  const { R } = qrDecomposition(A);
-  const Rsq = R.submatrix(0, k, 0, k);
-  const Rinv = Matrix.zeros(k, k);
-  for (let j = 0; j < k; j++) {
-    const ej = Matrix.zeros(k, 1);
-    ej.set(j, 0, 1);
-    const col = backSubstitution(Rsq, ej);
-    for (let i = 0; i < k; i++) {
-      Rinv.set(i, j, col.get(i, 0));
-    }
-  }
+  const Rinv = invertUpperTriangular(reduceDesign(A).R);
   const XtXinv = Rinv.multiply(Rinv.transpose());
 
   return { s, XtXinv, k, df };

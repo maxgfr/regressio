@@ -20,6 +20,57 @@ fn matrix_multiply_internal(
     result
 }
 
+/// Euclidean norm, scaled by the largest entry so that it neither overflows nor underflows.
+fn norm2(x: &[f64]) -> f64 {
+    let max = x.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    if max == 0.0 || !max.is_finite() { return max; }
+    max * x.iter().map(|v| (v / max) * (v / max)).sum::<f64>().sqrt()
+}
+
+/// Below this share of a column's norm, what is left of it once the previous columns are projected
+/// out is rounding error (same value as RANK_TOLERANCE in decompositions.ts).
+const RANK_TOLERANCE: f64 = 1e-14;
+
+/// Whether every value of column j is the same. Its computed deviation cannot tell: rounding of the
+/// mean leaves it above zero, and a column in tiny units has a real one just as small.
+fn is_constant_column(x: &[f64], n: usize, p: usize, j: usize) -> bool {
+    (1..n).all(|i| x[i * p + j] == x[j])
+}
+
+/// Pearson correlation matrix; a constant column correlates with nothing (0).
+fn correlation_internal(x: &[f64], n: usize, p: usize) -> Vec<f64> {
+    let nf = n as f64;
+    let mut means = vec![0.0; p];
+    let mut stds = vec![0.0; p];
+    for j in 0..p {
+        for i in 0..n { means[j] += x[i * p + j]; }
+        means[j] /= nf;
+        if is_constant_column(x, n, p, j) { continue; }
+        let mut sum = 0.0;
+        for i in 0..n {
+            let d = x[i * p + j] - means[j];
+            sum += d * d;
+        }
+        stds[j] = (sum / nf).sqrt();
+    }
+
+    let mut result = vec![0.0; p * p];
+    for j1 in 0..p {
+        result[j1 * p + j1] = 1.0;
+        for j2 in (j1 + 1)..p {
+            if stds[j1] == 0.0 || stds[j2] == 0.0 { continue; }
+            let mut sum = 0.0;
+            for i in 0..n {
+                sum += ((x[i * p + j1] - means[j1]) / stds[j1])
+                     * ((x[i * p + j2] - means[j2]) / stds[j2]);
+            }
+            result[j1 * p + j2] = sum / nf;
+            result[j2 * p + j1] = sum / nf;
+        }
+    }
+    result
+}
+
 fn qr_decompose_internal(data: &[f64], m: usize, n: usize) -> (Vec<f64>, Vec<f64>) {
     let mut r = data.to_vec();
     let mut q = vec![0.0; m * m];
@@ -35,15 +86,14 @@ fn qr_decompose_internal(data: &[f64], m: usize, n: usize) -> (Vec<f64>, Vec<f64
             x[i] = r[(k + i) * n + k];
         }
 
-        let x_norm: f64 = x.iter().map(|v| v * v).sum::<f64>().sqrt();
-        if x_norm < 1e-15 { continue; }
+        let x_norm = norm2(&x);
+        if x_norm == 0.0 { continue; }
 
         let alpha = if x[0] >= 0.0 { -x_norm } else { x_norm };
         let mut v = x.clone();
         v[0] -= alpha;
 
-        let v_norm: f64 = v.iter().map(|vi| vi * vi).sum::<f64>().sqrt();
-        if v_norm < 1e-15 { continue; }
+        let v_norm = norm2(&v);
         for vi in v.iter_mut() { *vi /= v_norm; }
 
         for j in k..n {
@@ -76,13 +126,11 @@ fn qr_solve_internal(a_data: &[f64], b_data: &[f64], m: usize, n: usize) -> Opti
     for k in 0..min_mn {
         let len = m - k;
 
-        let mut x_norm_sq = 0.0;
-        for i in 0..len {
-            let val = r[(k + i) * n + k];
-            x_norm_sq += val * val;
-        }
-        let x_norm = x_norm_sq.sqrt();
-        if x_norm < 1e-15 { continue; }
+        // Reflections keep the norm of the whole column, so this compares what is left of it
+        // below the diagonal with where it started.
+        let column: Vec<f64> = (0..m).map(|i| r[i * n + k]).collect();
+        let x_norm = norm2(&column[k..]);
+        if !(x_norm > RANK_TOLERANCE * norm2(&column)) { return None; }
 
         let alpha = if r[k * n + k] >= 0.0 { -x_norm } else { x_norm };
 
@@ -92,8 +140,7 @@ fn qr_solve_internal(a_data: &[f64], b_data: &[f64], m: usize, n: usize) -> Opti
             v[i] = r[(k + i) * n + k];
         }
 
-        let v_norm: f64 = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-        if v_norm < 1e-15 { continue; }
+        let v_norm = norm2(&v);
         for vi in v.iter_mut() { *vi /= v_norm; }
 
         // Apply reflection to R[k:, k:]
@@ -118,9 +165,7 @@ fn qr_solve_internal(a_data: &[f64], b_data: &[f64], m: usize, n: usize) -> Opti
         for j in (i + 1)..n {
             sum -= r[i * n + j] * x[j];
         }
-        let diag = r[i * n + i];
-        if diag.abs() < 1e-15 { return None; }
-        x[i] = sum / diag;
+        x[i] = sum / r[i * n + i];
     }
 
     Some(x)
@@ -165,7 +210,7 @@ fn tridiagonalize(data: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
             sigma += mat[i * n + k] * mat[i * n + k];
         }
 
-        if sigma < 1e-30 {
+        if sigma == 0.0 {
             e[k] = mat[(k + 1) * n + k];
             continue;
         }
@@ -220,7 +265,8 @@ fn tridiagonalize(data: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
 }
 
 /// QL algorithm with implicit Wilkinson shift for symmetric tridiagonal eigenvalues.
-/// Modifies d in-place. O(n) per iteration. Based on Numerical Recipes tqli.
+/// Modifies d in-place. O(n) per iteration. Based on Numerical Recipes tqli, whose rotations also
+/// write to e[n - 1]: `e` holds the n - 1 subdiagonal elements and one spare.
 fn tqli(d: &mut [f64], e: &mut [f64], n: usize) {
     if n <= 1 { return; }
 
@@ -344,7 +390,7 @@ pub fn determinant(data: &[f64], n: usize) -> f64 {
             let val = a[row * n + col].abs();
             if val > max_val { max_val = val; max_row = row; }
         }
-        if max_val < 1e-15 { return 0.0; }
+        if max_val == 0.0 { return 0.0; }
 
         if max_row != col {
             det = -det;
@@ -378,7 +424,7 @@ pub fn qr_decompose(data: &[f64], rows: usize, cols: usize) -> Vec<f64> {
     result
 }
 
-/// Cholesky decomposition: A = L·L^T. Returns L (n*n flat).
+/// Cholesky decomposition: A = L·L^T. Returns L (n*n flat), empty when A is not positive-definite.
 #[wasm_bindgen]
 pub fn cholesky(data: &[f64], n: usize) -> Vec<f64> {
     let mut l = vec![0.0; n * n];
@@ -386,9 +432,7 @@ pub fn cholesky(data: &[f64], n: usize) -> Vec<f64> {
         let mut sum = 0.0;
         for k in 0..j { sum += l[j * n + k] * l[j * n + k]; }
         let diag = data[j * n + j] - sum;
-        if diag <= 0.0 {
-            panic!("Cholesky: matrix is not positive-definite");
-        }
+        if !(diag > 0.0) { return vec![]; }
         l[j * n + j] = diag.sqrt();
 
         for i in (j + 1)..n {
@@ -447,7 +491,7 @@ pub fn svd(data: &[f64], rows: usize, cols: usize) -> Vec<f64> {
                     aqq += wq * wq;
                     apq += wp * wq;
                 }
-                if apq.abs() < 1e-12 * (app * aqq).sqrt() { continue; }
+                if apq.abs() <= 1e-12 * (app * aqq).sqrt() { continue; }
                 converged = false;
 
                 let tau = (aqq - app) / (2.0 * apq);
@@ -489,7 +533,7 @@ pub fn svd(data: &[f64], rows: usize, cols: usize) -> Vec<f64> {
         for ji in 0..k {
             let j = idx[ji];
             let s = svals[j];
-            result.push(if s > 1e-15 { w[i * n + j] / s } else { 0.0 });
+            result.push(if s > 0.0 { w[i * n + j] / s } else { 0.0 });
         }
     }
     // S (k): top k singular values
@@ -522,6 +566,7 @@ pub fn eigenvalues(data: &[f64], n: usize) -> Vec<f64> {
     }
 
     let (mut diag, mut subdiag) = tridiagonalize(data, n);
+    subdiag.push(0.0);
     tqli(&mut diag, &mut subdiag, n);
     diag.sort_by(|a, b| b.partial_cmp(a).unwrap());
     diag
@@ -549,9 +594,11 @@ pub fn coordinate_descent(
     for j in 0..p {
         let mut sum = 0.0;
         for i in 0..n { sum += x[i * p + j]; }
-        x_means[j] = sum / nf;
+        // Without an intercept nothing could absorb the shift: scale around zero instead.
+        if fit_intercept { x_means[j] = sum / nf; }
     }
     for j in 0..p {
+        if fit_intercept && is_constant_column(x, n, p, j) { continue; }
         let mut sum = 0.0;
         for i in 0..n {
             let d = x[i * p + j] - x_means[j];
@@ -563,14 +610,17 @@ pub fn coordinate_descent(
     let mut x_std = vec![0.0; n * p];
     for i in 0..n {
         for j in 0..p {
-            x_std[i * p + j] = if x_stds[j] > 1e-15 {
+            x_std[i * p + j] = if x_stds[j] > 0.0 {
                 (x[i * p + j] - x_means[j]) / x_stds[j]
             } else { 0.0 };
         }
     }
 
-    let y_mean: f64 = y.iter().sum::<f64>() / nf;
+    let y_mean = if fit_intercept { y.iter().sum::<f64>() / nf } else { 0.0 };
     let y_centered: Vec<f64> = y.iter().map(|&v| v - y_mean).collect();
+    // The coefficients are in units of y: on a target of 1e-6, 1e-4 would stop the first sweep.
+    let y_scale = (y_centered.iter().map(|v| v * v).sum::<f64>() / nf).sqrt();
+    let tolerance = tolerance * y_scale.min(1.0);
 
     let mut col_norms_sq = vec![0.0; p];
     for j in 0..p {
@@ -585,6 +635,7 @@ pub fn coordinate_descent(
     for _iter in 0..max_iter {
         let mut max_change = 0.0_f64;
         for j in 0..p {
+            if x_stds[j] == 0.0 { continue; }
             let old = beta[j];
             let mut rho = 0.0;
             for i in 0..n {
@@ -599,13 +650,13 @@ pub fn coordinate_descent(
             }
             max_change = max_change.max(change.abs());
         }
-        if max_change < tolerance { break; }
+        if max_change <= tolerance { break; }
     }
 
     let mut result = vec![0.0; p + 1];
     let mut intercept = if fit_intercept { y_mean } else { 0.0 };
     for j in 0..p {
-        let coeff = if x_stds[j] > 1e-15 { beta[j] / x_stds[j] } else { 0.0 };
+        let coeff = if x_stds[j] > 0.0 { beta[j] / x_stds[j] } else { 0.0 };
         result[j + 1] = coeff;
         if fit_intercept { intercept -= coeff * x_means[j]; }
     }
@@ -676,40 +727,7 @@ pub fn manhattan_distances(
 /// Pearson correlation matrix from flat row-major X (n × p). Returns flat p × p.
 #[wasm_bindgen]
 pub fn correlation_matrix(x: &[f64], n: usize, p: usize) -> Vec<f64> {
-    let nf = n as f64;
-    let mut means = vec![0.0; p];
-    for j in 0..p {
-        let mut sum = 0.0;
-        for i in 0..n { sum += x[i * p + j]; }
-        means[j] = sum / nf;
-    }
-    let mut stds = vec![0.0; p];
-    for j in 0..p {
-        let mut sum = 0.0;
-        for i in 0..n {
-            let d = x[i * p + j] - means[j];
-            sum += d * d;
-        }
-        stds[j] = (sum / nf).sqrt();
-    }
-
-    let mut result = vec![0.0; p * p];
-    for j1 in 0..p {
-        result[j1 * p + j1] = 1.0;
-        for j2 in (j1 + 1)..p {
-            let s1 = if stds[j1] > 1e-15 { stds[j1] } else { 1.0 };
-            let s2 = if stds[j2] > 1e-15 { stds[j2] } else { 1.0 };
-            let mut sum = 0.0;
-            for i in 0..n {
-                sum += ((x[i * p + j1] - means[j1]) / s1)
-                     * ((x[i * p + j2] - means[j2]) / s2);
-            }
-            let corr = sum / nf;
-            result[j1 * p + j2] = corr;
-            result[j2 * p + j1] = corr;
-        }
-    }
-    result
+    correlation_internal(x, n, p)
 }
 
 /// Bootstrap OLS: run n_bootstrap resamples via efficient QR solve (no Q formation).
@@ -765,41 +783,7 @@ pub fn bootstrap_ols(
 #[wasm_bindgen]
 pub fn vif(x: &[f64], n: usize, p: usize) -> Vec<f64> {
     if p < 2 { return vec![1.0]; }
-    let nf = n as f64;
-
-    // Compute correlation matrix
-    let mut means = vec![0.0; p];
-    let mut stds = vec![0.0; p];
-    for j in 0..p {
-        let mut sum = 0.0;
-        for i in 0..n { sum += x[i * p + j]; }
-        means[j] = sum / nf;
-    }
-    for j in 0..p {
-        let mut sum = 0.0;
-        for i in 0..n {
-            let d = x[i * p + j] - means[j];
-            sum += d * d;
-        }
-        stds[j] = (sum / nf).sqrt();
-    }
-
-    let mut corr = vec![0.0; p * p];
-    for j1 in 0..p {
-        corr[j1 * p + j1] = 1.0;
-        for j2 in (j1 + 1)..p {
-            let s1 = if stds[j1] > 1e-15 { stds[j1] } else { 1.0 };
-            let s2 = if stds[j2] > 1e-15 { stds[j2] } else { 1.0 };
-            let mut sum = 0.0;
-            for i in 0..n {
-                sum += ((x[i * p + j1] - means[j1]) / s1)
-                     * ((x[i * p + j2] - means[j2]) / s2);
-            }
-            let c = sum / nf;
-            corr[j1 * p + j2] = c;
-            corr[j2 * p + j1] = c;
-        }
-    }
+    let corr = correlation_internal(x, n, p);
 
     // Cholesky decomposition of correlation matrix
     let mut l = vec![0.0; p * p];
@@ -845,7 +829,7 @@ pub fn vif(x: &[f64], n: usize, p: usize) -> Vec<f64> {
 /// Full IRLS (Newton-Raphson) for binary logistic regression.
 /// x: design matrix (n × k, row-major, INCLUDING intercept column if needed)
 /// y: binary labels (0/1), length n
-/// Returns: beta coefficients (length k)
+/// Returns: beta coefficients (length k), all NaN when the features are collinear
 #[wasm_bindgen]
 pub fn irls_logistic(
     x: &[f64], y: &[f64],
@@ -858,7 +842,7 @@ pub fn irls_logistic(
     let mut xw = vec![0.0; n * k];
     let mut zw = vec![0.0; n];
 
-    for _iter in 0..max_iter {
+    for iter in 0..max_iter {
         // Compute linear predictor and probabilities
         for i in 0..n {
             let mut sum = 0.0;
@@ -884,6 +868,9 @@ pub fn irls_logistic(
         // Solve WLS via efficient QR
         let beta_new = match qr_solve_internal(&xw, &zw, n, k) {
             Some(b) => b,
+            // The first weights are uniform, so the features themselves are collinear. Later on it
+            // is the classes that are separated: the weights vanish and the last estimate stands.
+            None if iter == 0 => return vec![f64::NAN; k],
             None => break,
         };
 

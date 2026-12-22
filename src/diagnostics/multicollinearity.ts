@@ -1,7 +1,7 @@
-import { svd } from "../core/decompositions";
+import { choleskyDecomposition, invertUpperTriangular, svd } from "../core/decompositions";
 import { engineCorrelationMatrix, engineVIF } from "../core/engine";
 import { Matrix } from "../core/matrix";
-import { LinearRegression } from "../models/linear-regression";
+import { isConstantColumn } from "../preprocessing/scaling";
 import type { DataMatrix } from "../types";
 
 /**
@@ -21,22 +21,18 @@ export function vif(X: DataMatrix): number[] {
   const wasmResult = engineVIF(xFlat, n, p);
   if (wasmResult) return Array.from(wasmResult);
 
-  // TypeScript fallback — p separate regressions
-  const result: number[] = [];
-
-  for (let j = 0; j < p; j++) {
-    const yCol = X.map((row) => row[j]!);
-    const XOther = X.map((row) => row.filter((_, idx) => idx !== j));
-
-    const model = new LinearRegression();
-    model.fit(XOther, yCol);
-    const stats = model.statistics();
-    const r2 = stats.rSquared;
-
-    result.push(1 / Math.max(1 - r2, 1e-15));
+  // TypeScript fallback — C = RᵀR, so (C⁻¹)_jj is the squared norm of row j of R⁻¹
+  let R: Matrix;
+  try {
+    R = choleskyDecomposition(Matrix.fromArray(correlationMatrix(X))).L.transpose();
+  } catch {
+    return new Array<number>(p).fill(Infinity);
   }
-
-  return result;
+  for (let j = 0; j < p; j++) {
+    if (R.get(j, j) ** 2 <= 1e-15) return new Array<number>(p).fill(Infinity);
+  }
+  const inverse = invertUpperTriangular(R);
+  return inverse.toArray().map((row) => row.reduce((sum, value) => sum + value * value, 0));
 }
 
 /**
@@ -78,7 +74,7 @@ export function correlationMatrix(X: DataMatrix): number[][] {
       const diff = X[i]![j]! - means[j]!;
       sum += diff * diff;
     }
-    stds.push(Math.sqrt(sum / n));
+    stds.push(isConstantColumn(X, j) ? 0 : Math.sqrt(sum / n));
   }
 
   const corr: number[][] = [];
@@ -87,12 +83,12 @@ export function correlationMatrix(X: DataMatrix): number[][] {
     for (let j2 = 0; j2 < p; j2++) {
       if (j1 === j2) {
         row.push(1);
+      } else if (stds[j1] === 0 || stds[j2] === 0) {
+        row.push(0);
       } else {
         let sum = 0;
         for (let i = 0; i < n; i++) {
-          sum +=
-            ((X[i]![j1]! - means[j1]!) / Math.max(stds[j1]!, 1e-15)) *
-            ((X[i]![j2]! - means[j2]!) / Math.max(stds[j2]!, 1e-15));
+          sum += ((X[i]![j1]! - means[j1]!) / stds[j1]!) * ((X[i]![j2]! - means[j2]!) / stds[j2]!);
         }
         row.push(sum / n);
       }
@@ -112,5 +108,7 @@ export function conditionNumber(X: DataMatrix): number {
   const { S } = svd(A);
   const sMax = S[0] ?? 1;
   const sMin = S[S.length - 1] ?? 0;
-  return sMin > 1e-15 ? sMax / sMin : Infinity;
+  // Below rounding error of the largest one, a singular value is zero.
+  const roundingError = Math.max(A.rows, A.cols) * Number.EPSILON * sMax;
+  return sMin > roundingError ? sMax / sMin : Infinity;
 }

@@ -1,4 +1,4 @@
-import { qrDecomposition } from "../core/decompositions";
+import { reduceDesign } from "../core/decompositions";
 import { Matrix } from "../core/matrix";
 import type { DataMatrix, DataVector, ResidualDiagnostics } from "../types";
 
@@ -20,22 +20,13 @@ export function residualDiagnostics(
 
   // Build design matrix
   const Xdesign = fitIntercept ? X.map((row) => [1, ...row]) : X;
-  const A = Matrix.fromArray(Xdesign);
-  const k = A.cols;
-
-  // Hat matrix diagonal: h_ii = X_i (X^T X)^{-1} X_i^T
-  // Compute via QR: H = Q Q^T, so h_ii = sum(Q[i,j]^2) for j=0..k-1
-  const { Q } = qrDecomposition(A);
-  const leverageValues: number[] = [];
-  for (let i = 0; i < n; i++) {
-    let h = 0;
-    for (let j = 0; j < k; j++) {
-      h += Q.get(i, j) * Q.get(i, j);
-    }
-    leverageValues.push(h);
+  const k = Xdesign[0]!.length;
+  if (n <= k) {
+    throw new Error("Not enough observations for residual diagnostics");
   }
+  const leverageValues = hatDiagonal(Xdesign);
 
-  // Residual standard error (leave-one-out)
+  // Residual standard error
   let rss = 0;
   for (const r of raw) rss += r * r;
   const s = Math.sqrt(rss / (n - k));
@@ -64,18 +55,27 @@ export function residualDiagnostics(
 /** Compute just the leverage (hat matrix diagonal) values. */
 export function leverage(X: DataMatrix, fitIntercept = true): number[] {
   const Xdesign = fitIntercept ? X.map((row) => [1, ...row]) : X;
-  const A = Matrix.fromArray(Xdesign);
-  const k = A.cols;
-  const { Q } = qrDecomposition(A);
-  const result: number[] = [];
-  for (let i = 0; i < A.rows; i++) {
+  return hatDiagonal(Xdesign);
+}
+
+/**
+ * Hat matrix diagonal: h_ii = x_i (X^T X)^{-1} x_i^T = ‖R^{-T} x_i‖², by forward substitution
+ * on R^T, which needs no n×n matrix.
+ */
+function hatDiagonal(Xdesign: DataMatrix): number[] {
+  const { R } = reduceDesign(Matrix.fromArray(Xdesign));
+  const k = R.cols;
+  const z = new Float64Array(k);
+  return Xdesign.map((row) => {
     let h = 0;
     for (let j = 0; j < k; j++) {
-      h += Q.get(i, j) * Q.get(i, j);
+      let sum = row[j]!;
+      for (let c = 0; c < j; c++) sum -= R.get(c, j) * z[c]!;
+      z[j] = sum / R.get(j, j);
+      h += z[j]! * z[j]!;
     }
-    result.push(h);
-  }
-  return result;
+    return h;
+  });
 }
 
 /** Compute Cook's distance for each observation. */

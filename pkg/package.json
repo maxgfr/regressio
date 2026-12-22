@@ -1,7 +1,13 @@
 {
   "name": "regressio-wasm",
   "type": "module",
+  "description": "Rust/WASM acceleration engine for regressio",
   "version": "0.1.0",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/maxgfr/regressio"
+  },
   "files": [
     "regressio_wasm_bg.wasm",
     "regressio_wasm.js",

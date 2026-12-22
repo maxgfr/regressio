@@ -22,7 +22,7 @@ export function bootstrap_ols(x, y, n, p, fit_intercept, n_bootstrap, seed) {
 }
 
 /**
- * Cholesky decomposition: A = L·L^T. Returns L (n*n flat).
+ * Cholesky decomposition: A = L·L^T. Returns L (n*n flat), empty when A is not positive-definite.
  * @param {Float64Array} data
  * @param {number} n
  * @returns {Float64Array}
@@ -161,7 +161,7 @@ export function frobenius_norm(a) {
  * Full IRLS (Newton-Raphson) for binary logistic regression.
  * x: design matrix (n × k, row-major, INCLUDING intercept column if needed)
  * y: binary labels (0/1), length n
- * Returns: beta coefficients (length k)
+ * Returns: beta coefficients (length k), all NaN when the features are collinear
  * @param {Float64Array} x
  * @param {Float64Array} y
  * @param {number} n

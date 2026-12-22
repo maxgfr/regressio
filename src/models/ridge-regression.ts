@@ -2,6 +2,7 @@ import { choleskyDecomposition, solveCholesky } from "../core/decompositions";
 import { Matrix } from "../core/matrix";
 import type { DataInput, DataVector, RegularizedOptions } from "../types";
 import { BaseRegression } from "./base";
+import { validatePenalty } from "./input-validation";
 
 export class RidgeRegression extends BaseRegression {
   private _alpha: number;
@@ -9,6 +10,7 @@ export class RidgeRegression extends BaseRegression {
   constructor(options: RegularizedOptions = {}) {
     super(options);
     this._alpha = options.alpha ?? 1.0;
+    validatePenalty(this._alpha);
   }
 
   fit(X: DataInput, y: DataVector): this {

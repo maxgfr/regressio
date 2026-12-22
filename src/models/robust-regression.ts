@@ -30,6 +30,12 @@ export class RobustRegression extends BaseRegression {
     this._coefficients = ols.coefficients;
     this._intercept = ols.intercept;
 
+    // Scale floor for a fit that is exact on most points, in the units of y
+    const yMax = y.reduce((max, yi) => Math.max(max, Math.abs(yi)), 0);
+    const scaleFloor = 1e-10 * Math.min(1, yMax) || 1e-10;
+    // Coefficients may be tiny (large x, small y): small steps mean convergence only next to them.
+    const tolerance = (previous: number) => this._tolerance * Math.min(1, Math.abs(previous));
+
     // IRLS loop
     for (let iter = 0; iter < this._maxIterations; iter++) {
       const prevCoeffs = [...this._coefficients];
@@ -46,7 +52,7 @@ export class RobustRegression extends BaseRegression {
         .map((r) => Math.abs(r - residualMedian))
         .sort((a, b) => a - b);
       const mad = median(absDeviations);
-      const scale = Math.max(mad / 0.6745, 1e-10);
+      const scale = Math.max(mad / 0.6745, scaleFloor);
 
       // Compute weights
       const weights = residuals.map((r) => {
@@ -63,11 +69,12 @@ export class RobustRegression extends BaseRegression {
       this._intercept = wls.intercept;
 
       // Check convergence
-      let maxChange = Math.abs(this._intercept - prevIntercept);
-      for (let j = 0; j < this._coefficients.length; j++) {
-        maxChange = Math.max(maxChange, Math.abs(this._coefficients[j]! - prevCoeffs[j]!));
-      }
-      if (maxChange < this._tolerance) break;
+      const converged =
+        Math.abs(this._intercept - prevIntercept) <= tolerance(prevIntercept) &&
+        this._coefficients.every(
+          (coefficient, j) => Math.abs(coefficient - prevCoeffs[j]!) <= tolerance(prevCoeffs[j]!),
+        );
+      if (converged) break;
     }
 
     this.completeFit(Xmat);

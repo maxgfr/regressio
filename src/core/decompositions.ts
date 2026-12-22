@@ -49,14 +49,9 @@ export function qrDecomposition(A: Matrix): QRResult {
       x[i] = R.get(k + i, k);
     }
 
-    // Compute norm of x
-    let xNorm = 0;
-    for (let i = 0; i < x.length; i++) {
-      xNorm += x[i]! * x[i]!;
-    }
-    xNorm = Math.sqrt(xNorm);
+    const xNorm = norm2(x);
 
-    if (xNorm < 1e-15) continue;
+    if (xNorm === 0) continue;
 
     // alpha = -sign(x[0]) * ||x||
     const alpha = x[0]! >= 0 ? -xNorm : xNorm;
@@ -66,12 +61,7 @@ export function qrDecomposition(A: Matrix): QRResult {
     v[0] -= alpha;
 
     // Normalize v
-    let vNorm = 0;
-    for (let i = 0; i < v.length; i++) {
-      vNorm += v[i]! * v[i]!;
-    }
-    vNorm = Math.sqrt(vNorm);
-    if (vNorm < 1e-15) continue;
+    const vNorm = norm2(v);
     for (let i = 0; i < v.length; i++) {
       v[i] /= vNorm;
     }
@@ -102,9 +92,108 @@ export function qrDecomposition(A: Matrix): QRResult {
   return { Q, R };
 }
 
+/** Euclidean norm, scaled by the largest entry so that it neither overflows nor underflows. */
+function norm2(x: Float64Array): number {
+  let max = 0;
+  for (let i = 0; i < x.length; i++) max = Math.max(max, Math.abs(x[i]!));
+  if (max === 0 || !Number.isFinite(max)) return max;
+  let sum = 0;
+  for (let i = 0; i < x.length; i++) sum += (x[i]! / max) ** 2;
+  return max * Math.sqrt(sum);
+}
+
+// ---------------------------------------------------------------------------
+// Least squares
+// ---------------------------------------------------------------------------
+
+/**
+ * Below this share of a column's norm, what is left of it once the previous columns are
+ * projected out is rounding error: the column is a combination of them.
+ */
+const RANK_TOLERANCE = 1e-14;
+
+/**
+ * Householder reduction of the n×k design matrix `A`, applied to `b` as it goes: the n×n matrix Q
+ * is never formed, so n is only bounded by the data itself. Returns the k×k upper triangular R and
+ * the first k entries of Qᵀb. Throws when there are fewer rows than columns, or when a column is a
+ * linear combination of the others (a constant feature next to the intercept, a full set of dummies).
+ */
+export function reduceDesign(A: Matrix, b?: ArrayLike<number>): { R: Matrix; Qtb: Float64Array } {
+  const n = A.rows;
+  const k = A.cols;
+  if (n < k) {
+    throw new Error(`Not enough observations: ${n} rows for ${k} parameters`);
+  }
+
+  // Column-major: every inner loop runs down one column.
+  const columns = Array.from({ length: k }, (_, j) => {
+    const column = new Float64Array(n);
+    for (let i = 0; i < n; i++) column[i] = A.data[i * k + j]!;
+    return column;
+  });
+  const rhs = b ? Float64Array.from(b) : new Float64Array(n);
+  const R = Matrix.zeros(k, k);
+
+  for (let j = 0; j < k; j++) {
+    const column = columns[j]!;
+    const below = column.subarray(j);
+    const norm = norm2(below);
+    if (!(norm > RANK_TOLERANCE * norm2(column))) {
+      throw new Error("Matrix is singular or near-singular (constant or collinear features)");
+    }
+
+    const alpha = below[0]! >= 0 ? -norm : norm;
+    const v = Float64Array.from(below);
+    v[0] -= alpha;
+    const vNorm = norm2(v);
+    for (let i = 0; i < v.length; i++) v[i] /= vNorm;
+
+    for (let c = j + 1; c < k; c++) reflect(v, columns[c]!.subarray(j));
+    reflect(v, rhs.subarray(j));
+
+    for (let i = 0; i < j; i++) R.set(i, j, column[i]!);
+    R.set(j, j, alpha);
+  }
+
+  return { R, Qtb: rhs.slice(0, k) };
+}
+
+/** x −= 2·v·(vᵀx), v a unit vector. */
+function reflect(v: Float64Array, x: Float64Array): void {
+  let dot = 0;
+  for (let i = 0; i < v.length; i++) dot += v[i]! * x[i]!;
+  for (let i = 0; i < v.length; i++) x[i] -= 2 * v[i]! * dot;
+}
+
+/** Coefficients minimising ‖Aβ − b‖ (see {@link reduceDesign} for what throws). */
+export function leastSquares(A: Matrix, b: ArrayLike<number>): number[] {
+  const { R, Qtb } = reduceDesign(A, b);
+  return backSubstitution(R, new Matrix(R.cols, 1, Qtb)).toFlatArray();
+}
+
+/** Inverse of an upper triangular matrix. (AᵀA)⁻¹ = R⁻¹·R⁻ᵀ for the R of {@link reduceDesign}. */
+export function invertUpperTriangular(R: Matrix): Matrix {
+  const k = R.cols;
+  const inverse = Matrix.zeros(k, k);
+  for (let j = 0; j < k; j++) {
+    for (let i = j; i >= 0; i--) {
+      let sum = i === j ? 1 : 0;
+      for (let c = i + 1; c <= j; c++) sum -= R.get(i, c) * inverse.get(c, j);
+      inverse.set(i, j, sum / R.get(i, i));
+    }
+  }
+  return inverse;
+}
+
 /** Back-substitution for upper triangular system Rx = b. */
 export function backSubstitution(R: Matrix, b: Matrix): Matrix {
   const n = R.cols;
+
+  for (let i = 0; i < n; i++) {
+    if (R.get(i, i) === 0) {
+      throw new Error("Matrix is singular or near-singular (zero diagonal in R)");
+    }
+  }
 
   // WASM fast path
   if (isWasmActive()) {
@@ -122,11 +211,7 @@ export function backSubstitution(R: Matrix, b: Matrix): Matrix {
     for (let j = i + 1; j < n; j++) {
       sum -= R.get(i, j) * x[j]!;
     }
-    const diag = R.get(i, i);
-    if (Math.abs(diag) < 1e-15) {
-      throw new Error("Matrix is singular or near-singular (zero diagonal in R)");
-    }
-    x[i] = sum / diag;
+    x[i] = sum / R.get(i, i);
   }
   return Matrix.columnVector(Array.from(x));
 }
@@ -163,6 +248,7 @@ export function choleskyDecomposition(A: Matrix): CholeskyResult {
   if (isWasmActive()) {
     const wasmResult = engineCholesky(A.data, n);
     if (wasmResult) {
+      if (wasmResult.length === 0) throw new Error("Cholesky: matrix is not positive-definite");
       return { L: new Matrix(n, n, wasmResult) };
     }
   }
@@ -175,7 +261,7 @@ export function choleskyDecomposition(A: Matrix): CholeskyResult {
       sum += L.get(j, k) * L.get(j, k);
     }
     const diag = A.get(j, j) - sum;
-    if (diag <= 0) {
+    if (!(diag > 0)) {
       throw new Error("Cholesky: matrix is not positive-definite");
     }
     L.set(j, j, Math.sqrt(diag));
@@ -278,12 +364,13 @@ export function svd(A: Matrix): SVDResult {
           apq += wp * wq;
         }
 
-        if (Math.abs(apq) < tol * Math.sqrt(app * aqq)) continue;
+        if (Math.abs(apq) <= tol * Math.sqrt(app * aqq)) continue;
         converged = false;
 
         // Jacobi rotation angle
         const tau = (aqq - app) / (2 * apq);
-        const t = Math.sign(tau) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+        // tau = 0 (columns of equal norm) is a 45° rotation, not none
+        const t = (tau < 0 ? -1 : 1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
         const c = 1 / Math.sqrt(1 + t * t);
         const s = t * c;
 
@@ -308,36 +395,29 @@ export function svd(A: Matrix): SVDResult {
     if (converged) break;
   }
 
-  // Extract singular values and form U
-  const S: number[] = [];
-  const U = Matrix.zeros(m, k);
-
-  for (let j = 0; j < k; j++) {
-    let norm = 0;
-    for (let i = 0; i < m; i++) {
-      norm += W.get(i, j) * W.get(i, j);
-    }
-    norm = Math.sqrt(norm);
-    S.push(norm);
-    if (norm > 1e-15) {
-      for (let i = 0; i < m; i++) {
-        U.set(i, j, W.get(i, j) / norm);
-      }
-    }
+  // The k largest of the n column norms are the singular values: for a wide matrix the
+  // rotations may leave them in any column.
+  const norms: number[] = [];
+  for (let j = 0; j < n; j++) {
+    const column = new Float64Array(m);
+    for (let i = 0; i < m; i++) column[i] = W.get(i, j);
+    norms.push(norm2(column));
   }
-
-  // Sort by descending singular value
-  const indices = S.map((_, i) => i).sort((a, b) => S[b]! - S[a]!);
-  const sortedS = indices.map((i) => S[i]!);
+  const order = norms
+    .map((_, j) => j)
+    .sort((a, b) => norms[b]! - norms[a]!)
+    .slice(0, k);
+  const sortedS = order.map((j) => norms[j]!);
   const sortedU = Matrix.zeros(m, k);
   const sortedV = Matrix.zeros(n, k);
   for (let j = 0; j < k; j++) {
-    const srcIdx = indices[j]!;
+    const source = order[j]!;
+    const norm = sortedS[j]!;
     for (let i = 0; i < m; i++) {
-      sortedU.set(i, j, U.get(i, srcIdx));
+      sortedU.set(i, j, norm > 0 ? W.get(i, source) / norm : 0);
     }
     for (let i = 0; i < n; i++) {
-      sortedV.set(i, j, V.get(i, srcIdx));
+      sortedV.set(i, j, V.get(i, source));
     }
   }
 
@@ -365,11 +445,11 @@ export function solveSVD(U: Matrix, S: number[], V: Matrix, b: Matrix): Matrix {
 }
 
 // ---------------------------------------------------------------------------
-// Eigenvalues (for symmetric matrices, via QR algorithm)
+// Eigenvalues (for symmetric matrices, via Jacobi rotations)
 // ---------------------------------------------------------------------------
 
 /**
- * Compute eigenvalues of a symmetric matrix using the iterative QR algorithm.
+ * Compute eigenvalues of a symmetric matrix (cyclic Jacobi rotations).
  * Returns eigenvalues sorted in descending order.
  */
 export function eigenvalues(A: Matrix): number[] {
@@ -388,47 +468,48 @@ export function eigenvalues(A: Matrix): number[] {
     }
   }
 
-  let T = A.clone();
-  const maxIter = 200;
-
-  for (let iter = 0; iter < maxIter; iter++) {
-    // Check convergence first: off-diagonal elements near zero
-    let maxOff = 0;
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < n; j++) {
-        if (i !== j) maxOff = Math.max(maxOff, Math.abs(T.get(i, j)));
+  // Cyclic Jacobi: each rotation zeroes one off-diagonal entry; convergence is quadratic and every
+  // threshold is relative to the entries it is compared with, so the scale of A does not matter.
+  const T = A.clone();
+  const maxSweeps = 60;
+  for (let sweep = 0; sweep < maxSweeps; sweep++) {
+    let rotated = false;
+    for (let p = 0; p < n - 1; p++) {
+      for (let q = p + 1; q < n; q++) {
+        const off = T.get(p, q);
+        const dp = T.get(p, p);
+        const dq = T.get(q, q);
+        if (Math.abs(off) <= Number.EPSILON * Math.sqrt(Math.abs(dp)) * Math.sqrt(Math.abs(dq))) {
+          continue;
+        }
+        const theta = (dq - dp) / (2 * off);
+        const t = (theta >= 0 ? 1 : -1) / (Math.abs(theta) + Math.hypot(theta, 1));
+        if (dp + t * off === dp && dq + t * off === dq) {
+          continue;
+        }
+        rotated = true;
+        const c = 1 / Math.hypot(t, 1);
+        const s = t * c;
+        T.set(p, p, dp - t * off);
+        T.set(q, q, dq + t * off);
+        T.set(p, q, 0);
+        T.set(q, p, 0);
+        for (let k = 0; k < n; k++) {
+          if (k === p || k === q) continue;
+          const kp = T.get(k, p);
+          const kq = T.get(k, q);
+          const newP = c * kp - s * kq;
+          const newQ = s * kp + c * kq;
+          T.set(k, p, newP);
+          T.set(p, k, newP);
+          T.set(k, q, newQ);
+          T.set(q, k, newQ);
+        }
       }
     }
-    if (maxOff < 1e-12) break;
-
-    // Wilkinson shift: use last 2x2 block
-    const a = T.get(n - 2, n - 2);
-    const b = T.get(n - 2, n - 1);
-    const c = T.get(n - 1, n - 1);
-    const delta = (a - c) / 2;
-    let mu: number;
-    if (Math.abs(b) < 1e-15) {
-      mu = c;
-    } else {
-      const sign = delta >= 0 ? 1 : -1;
-      mu = c - (sign * b * b) / (Math.abs(delta) + Math.sqrt(delta * delta + b * b));
-    }
-
-    // Shifted QR step
-    const shifted = T.clone();
-    for (let i = 0; i < n; i++) {
-      shifted.set(i, i, shifted.get(i, i) - mu);
-    }
-    const { Q, R } = qrDecomposition(shifted);
-    T = R.submatrix(0, n, 0, n).multiply(Q.submatrix(0, n, 0, n));
-    for (let i = 0; i < n; i++) {
-      T.set(i, i, T.get(i, i) + mu);
-    }
+    if (!rotated) break;
   }
 
-  const eigs: number[] = [];
-  for (let i = 0; i < n; i++) {
-    eigs.push(T.get(i, i));
-  }
+  const eigs = Array.from({ length: n }, (_, i) => T.get(i, i));
   return eigs.sort((a, b) => b - a);
 }

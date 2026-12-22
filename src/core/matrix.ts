@@ -261,7 +261,7 @@ export class Matrix {
           maxRow = row;
         }
       }
-      if (maxVal < 1e-15) return 0;
+      if (maxVal === 0) return 0;
 
       // Swap rows
       if (maxRow !== col) {

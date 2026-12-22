@@ -31,6 +31,13 @@ export function validateTargets(y: DataVector, expectedRows: number): void {
   }
 }
 
+/** A negative penalty rewards large coefficients: the fit has no minimum. */
+export function validatePenalty(alpha: number): void {
+  if (!(alpha >= 0 && Number.isFinite(alpha))) {
+    throw new Error(`alpha must be a finite number, zero or more (got ${alpha})`);
+  }
+}
+
 export function validateFeatureCount(X: DataMatrix, expectedFeatures: number): void {
   const actualFeatures = X[0]!.length;
   if (actualFeatures !== expectedFeatures) {

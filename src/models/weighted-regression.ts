@@ -1,7 +1,7 @@
-import { qrDecomposition, solveQR } from "../core/decompositions";
+import { leastSquares } from "../core/decompositions";
 import { Matrix } from "../core/matrix";
 import type { DataInput, DataVector, WeightedOptions } from "../types";
-import { BaseRegression } from "./base";
+import { BaseRegression, scaleRows } from "./base";
 
 export class WeightedRegression extends BaseRegression {
   private _weights: DataVector | undefined;
@@ -21,23 +21,18 @@ export class WeightedRegression extends BaseRegression {
       throw new Error(`Weights length (${w.length}) must match y length (${y.length})`);
     }
 
+    if (!w.every((wi) => Number.isFinite(wi) && wi >= 0)) {
+      throw new Error("Weights must be finite and not negative");
+    }
+
     this._X = Xmat;
     this._y = y;
+    this._sampleWeights = [...w];
 
     // Transform: multiply each row of X and corresponding y by sqrt(w)
     const Xdesign = this._fitIntercept ? this.addInterceptColumn(Xmat) : Xmat;
-    const sqrtW = w.map((wi) => Math.sqrt(wi));
-
-    const Xweighted = Xdesign.map((row, i) => row.map((val) => val * sqrtW[i]!));
-    const yWeighted = y.map((yi, i) => yi * sqrtW[i]!);
-
-    const A = Matrix.fromArray(Xweighted);
-    const b = Matrix.columnVector(yWeighted);
-
-    const { Q, R } = qrDecomposition(A);
-    const beta = solveQR(Q, R, b);
-
-    const betaArray = beta.toFlatArray();
+    const yWeighted = y.map((yi, i) => yi * Math.sqrt(w[i]!));
+    const betaArray = leastSquares(Matrix.fromArray(scaleRows(Xdesign, w)), yWeighted);
     if (this._fitIntercept) {
       this._intercept = betaArray[0]!;
       this._coefficients = betaArray.slice(1);

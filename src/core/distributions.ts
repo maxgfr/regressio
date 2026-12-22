@@ -45,8 +45,8 @@ export function regularizedIncompleteBeta(x: number, a: number, b: number): numb
 
   const lnPrefix = a * Math.log(x) + b * Math.log(1 - x) - logBeta(a, b) - Math.log(a);
 
-  // Lentz's continued fraction
-  const maxIter = 200;
+  // Lentz's continued fraction; it needs O(sqrt(max(a, b))) terms
+  const maxIter = 200 + Math.ceil(20 * Math.sqrt(Math.max(a, b)));
   const eps = 1e-14;
   const tiny = 1e-30;
 
@@ -83,41 +83,21 @@ export function regularizedIncompleteBeta(x: number, a: number, b: number): numb
   return Math.exp(lnPrefix) * h;
 }
 
-/** Error function erf(x) via tanh-based approximation (high precision). */
+/** Error function: erf(x) = sign(x)·P(1/2, x²), P the regularized lower incomplete gamma function. */
 export function erf(x: number): number {
-  if (x === 0) return 0;
-  const sign = x >= 0 ? 1 : -1;
-  const ax = Math.abs(x);
-  // Use series expansion for small x, asymptotic for large x
-  if (ax < 0.5) {
-    // Taylor series: erf(x) = 2/sqrt(pi) * (x - x^3/3 + x^5/10 - x^7/42 + ...)
-    const x2 = ax * ax;
-    let term = ax;
-    let sum = ax;
-    for (let n = 1; n < 30; n++) {
-      term *= -x2 / n;
-      sum += term / (2 * n + 1);
-    }
-    return sign * (2 / Math.sqrt(Math.PI)) * sum;
-  }
-  // Abramowitz & Stegun 7.1.26 for larger x
-  const t = 1 / (1 + 0.3275911 * ax);
-  const poly =
-    t *
-    (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
-  return sign * (1 - poly * Math.exp(-ax * ax));
+  return x < 0 ? -regularizedLowerGamma(0.5, x * x) : regularizedLowerGamma(0.5, x * x);
 }
 
-/** Inverse error function via rational approximation. */
+/** Complementary error function 1 − erf(x), without cancellation in the right tail. */
+export function erfc(x: number): number {
+  return x < 0 ? 1 + regularizedLowerGamma(0.5, x * x) : regularizedUpperGamma(0.5, x * x);
+}
+
+/** Inverse error function. */
 export function inverseErf(x: number): number {
   if (x <= -1) return -Infinity;
   if (x >= 1) return Infinity;
-
-  const a = 0.147;
-  const ln1mx2 = Math.log(1 - x * x);
-  const term = 2 / (Math.PI * a) + ln1mx2 / 2;
-  const sign = x >= 0 ? 1 : -1;
-  return sign * Math.sqrt(Math.sqrt(term * term - ln1mx2 / a) - term);
+  return normalInverseCDF((1 + x) / 2) / Math.SQRT2;
 }
 
 // ---------------------------------------------------------------------------
@@ -130,11 +110,26 @@ export function normalPDF(x: number, mu = 0, sigma = 1): number {
 }
 
 export function normalCDF(x: number, mu = 0, sigma = 1): number {
-  return 0.5 * (1 + erf((x - mu) / (sigma * Math.SQRT2)));
+  return 0.5 * erfc((mu - x) / (sigma * Math.SQRT2));
 }
 
 export function normalInverseCDF(p: number, mu = 0, sigma = 1): number {
-  return mu + sigma * Math.SQRT2 * inverseErf(2 * p - 1);
+  if (Number.isNaN(p)) return Number.NaN;
+  if (p <= 0) return -Infinity;
+  if (p >= 1) return Infinity;
+
+  // Abramowitz & Stegun 26.2.23 (error < 4.5e-4) on the smaller tail, then Halley steps.
+  const tail = Math.min(p, 1 - p);
+  const t = Math.sqrt(-2 * Math.log(tail));
+  let z =
+    t -
+    (2.515517 + t * (0.802853 + t * 0.010328)) /
+      (1 + t * (1.432788 + t * (0.189269 + t * 0.001308)));
+  for (let i = 0; i < 3; i++) {
+    const step = (0.5 * erfc(z / Math.SQRT2) - tail) / normalPDF(z);
+    z += step / (1 + (z * step) / 2);
+  }
+  return mu + sigma * (p < 0.5 ? -z : z);
 }
 
 // ---------------------------------------------------------------------------
@@ -153,29 +148,36 @@ export function tCDF(t: number, df: number): number {
   return t >= 0 ? 1 - 0.5 * ib : 0.5 * ib;
 }
 
-/** Inverse t-CDF via bisection. */
+/** Inverse t-CDF via bisection on the smaller tail. */
 export function tInverseCDF(p: number, df: number): number {
   if (p <= 0) return -Infinity;
   if (p >= 1) return Infinity;
   if (Math.abs(p - 0.5) < 1e-15) return 0;
 
-  // Bisection search
-  let lo = -1000;
-  let hi = 1000;
+  // Heavy tails: with df = 1 the 99.99% quantile is already 3183, so the bracket has to grow.
+  const twoTails = 2 * Math.min(p, 1 - p);
+  let lo = 0;
+  let hi = 1;
+  while (tTestPValue(hi, df) > twoTails) {
+    lo = hi;
+    hi *= 2;
+  }
   for (let i = 0; i < 100; i++) {
     const mid = (lo + hi) / 2;
-    if (tCDF(mid, df) < p) {
+    if (tTestPValue(mid, df) > twoTails) {
       lo = mid;
     } else {
       hi = mid;
     }
   }
-  return (lo + hi) / 2;
+  const t = (lo + hi) / 2;
+  return p < 0.5 ? -t : t;
 }
 
-/** Two-tailed p-value from t-statistic. */
+/** Two-tailed p-value from t-statistic, computed as a tail so that small ones keep their digits. */
 export function tTestPValue(tStat: number, df: number): number {
-  return 2 * (1 - tCDF(Math.abs(tStat), df));
+  if (df <= 0) throw new Error("tTestPValue: df must be positive");
+  return regularizedIncompleteBeta(df / (tStat * tStat + df), df / 2, 0.5);
 }
 
 // ---------------------------------------------------------------------------
@@ -219,7 +221,8 @@ export function fInverseCDF(p: number, df1: number, df2: number): number {
 
 /** Right-tail p-value from F-statistic. */
 export function fTestPValue(fStat: number, df1: number, df2: number): number {
-  return 1 - fCDF(fStat, df1, df2);
+  if (fStat <= 0) return 1;
+  return regularizedIncompleteBeta(df2 / (df1 * fStat + df2), df2 / 2, df1 / 2);
 }
 
 // ---------------------------------------------------------------------------
@@ -254,11 +257,24 @@ function regularizedLowerGamma(a: number, x: number): number {
   return 1 - upperGammaCF(a, x);
 }
 
+/** Q(a,x) = 1 − P(a,x), without cancellation when it is small. */
+function regularizedUpperGamma(a: number, x: number): number {
+  if (x <= 0) return 1;
+  if (x < a + 1) {
+    return 1 - lowerGammaSeries(a, x);
+  }
+  return upperGammaCF(a, x);
+}
+
+/** Both expansions need O(sqrt(a)) terms near x = a. */
+const gammaTerms = (a: number) => 300 + Math.ceil(20 * Math.sqrt(a));
+
 /** Series expansion for P(a,x): P = e^{-x} x^a / Γ(a) * Σ x^n / (a+1)(a+2)...(a+n) */
 function lowerGammaSeries(a: number, x: number): number {
   let term = 1 / a;
   let sum = term;
-  for (let n = 1; n < 300; n++) {
+  const maxIter = gammaTerms(a);
+  for (let n = 1; n < maxIter; n++) {
     term *= x / (a + n);
     sum += term;
     if (Math.abs(term) < 1e-15 * Math.abs(sum)) break;
@@ -268,7 +284,9 @@ function lowerGammaSeries(a: number, x: number): number {
 
 /** Continued fraction for Q(a,x) = 1 - P(a,x) using Lentz's method. */
 function upperGammaCF(a: number, x: number): number {
+  if (x === Infinity) return 0;
   const tiny = 1e-30;
+  const maxIter = gammaTerms(a);
   // CF: Q(a,x) = e^{-x} x^a / Γ(a) * 1/(x+1-a- 1*(1-a)/(x+3-a- 2*(2-a)/(x+5-a- ...)))
   // Using modified Lentz:
   let b = x + 1 - a;
@@ -276,7 +294,7 @@ function upperGammaCF(a: number, x: number): number {
   let d = 1 / b;
   let h = d;
 
-  for (let n = 1; n < 300; n++) {
+  for (let n = 1; n < maxIter; n++) {
     const an = -n * (n - a);
     b += 2;
     d = an * d + b;
@@ -314,5 +332,5 @@ export function chi2InverseCDF(p: number, df: number): number {
 
 /** Right-tail p-value from Chi² statistic. */
 export function chi2TestPValue(stat: number, df: number): number {
-  return 1 - chi2CDFExact(stat, df);
+  return stat <= 0 ? 1 : regularizedUpperGamma(df / 2, stat / 2);
 }

@@ -1,6 +1,8 @@
 import { engineCoordinateDescent } from "../core/engine";
+import { isConstantColumn } from "../preprocessing/scaling";
 import type { DataInput, DataMatrix, DataVector, LassoOptions } from "../types";
 import { BaseRegression } from "./base";
+import { validatePenalty } from "./input-validation";
 
 export class LassoRegression extends BaseRegression {
   protected _alpha: number;
@@ -10,6 +12,7 @@ export class LassoRegression extends BaseRegression {
   constructor(options: LassoOptions = {}) {
     super(options);
     this._alpha = options.alpha ?? 1.0;
+    validatePenalty(this._alpha);
     this._maxIterations = options.maxIterations ?? 1000;
     this._tolerance = options.tolerance ?? 1e-4;
   }
@@ -52,6 +55,9 @@ export class LassoRegression extends BaseRegression {
 
     const beta = new Float64Array(p);
     const residual = new Float64Array(yCentered);
+    // The coefficients are in units of y: on a target of 1e-6, 1e-4 would stop the first sweep.
+    const yScale = Math.sqrt(yCentered.reduce((sum, yi) => sum + yi * yi, 0) / n);
+    const tolerance = this._tolerance * Math.min(1, yScale);
 
     const colNormsSq = new Float64Array(p);
     for (let j = 0; j < p; j++) {
@@ -66,6 +72,7 @@ export class LassoRegression extends BaseRegression {
       let maxChange = 0;
 
       for (let j = 0; j < p; j++) {
+        if (xStds[j] === 0) continue;
         const oldBeta = beta[j]!;
 
         let rho = 0;
@@ -85,12 +92,12 @@ export class LassoRegression extends BaseRegression {
         maxChange = Math.max(maxChange, Math.abs(change));
       }
 
-      if (maxChange < this._tolerance) break;
+      if (maxChange <= tolerance) break;
     }
 
     this._coefficients = Array.from(beta).map((bj, j) => {
       const std = xStds[j]!;
-      return std > 1e-15 ? bj / std : 0;
+      return std > 0 ? bj / std : 0;
     });
     this._intercept = this._fitIntercept
       ? yMean - this._coefficients.reduce((sum, bj, j) => sum + bj * xMeans[j]!, 0)
@@ -118,6 +125,10 @@ export class LassoRegression extends BaseRegression {
     return 0;
   }
 
+  /**
+   * Columns scaled to unit spread around their mean; around zero without an intercept, since
+   * nothing in the model could then absorb the shift.
+   */
   protected standardize(
     X: DataMatrix,
     y: DataVector,
@@ -131,7 +142,7 @@ export class LassoRegression extends BaseRegression {
     for (let j = 0; j < p; j++) {
       let sum = 0;
       for (let i = 0; i < n; i++) sum += X[i]![j]!;
-      xMeans.push(sum / n);
+      xMeans.push(this._fitIntercept ? sum / n : 0);
     }
 
     // Compute stds
@@ -141,20 +152,20 @@ export class LassoRegression extends BaseRegression {
         const diff = X[i]![j]! - xMeans[j]!;
         sum += diff * diff;
       }
-      xStds.push(Math.sqrt(sum / n));
+      xStds.push(this._fitIntercept && isConstantColumn(X, j) ? 0 : Math.sqrt(sum / n));
     }
 
     // Standardize
     const Xstd: DataMatrix = X.map((row) =>
       row.map((val, j) => {
         const std = xStds[j]!;
-        return std > 1e-15 ? (val - xMeans[j]!) / std : 0;
+        return std > 0 ? (val - xMeans[j]!) / std : 0;
       }),
     );
 
     let yMean = 0;
     for (let i = 0; i < n; i++) yMean += y[i]!;
-    yMean /= n;
+    yMean = this._fitIntercept ? yMean / n : 0;
 
     return { Xstd, xMeans, xStds, yMean };
   }

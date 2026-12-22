@@ -1,4 +1,4 @@
-import { backSubstitution, qrDecomposition } from "../core/decompositions";
+import { invertUpperTriangular, reduceDesign } from "../core/decompositions";
 import { fTestPValue, tInverseCDF, tTestPValue } from "../core/distributions";
 import { Matrix } from "../core/matrix";
 import type {
@@ -20,6 +20,8 @@ export abstract class BaseRegression {
   protected _X: DataMatrix = [];
   protected _y: DataVector = [];
   protected _yHat: DataVector = [];
+  /** Observation weights the fit minimised, when it is a weighted one. */
+  protected _sampleWeights: DataVector | undefined;
 
   constructor(options: BaseModelOptions = {}) {
     this._fitIntercept = options.fitIntercept ?? true;
@@ -46,7 +48,10 @@ export abstract class BaseRegression {
   statistics(): RegressionStatistics {
     this.assertFitted();
 
-    const n = this._y.length;
+    const weights = this._sampleWeights;
+    const w = (i: number) => (weights ? weights[i]! : 1);
+    // An observation of weight zero takes no part in the fit.
+    const n = weights ? weights.filter((wi) => wi > 0).length : this._y.length;
     const p = this._coefficients.length; // number of predictors (excluding intercept)
     const k = p + (this._fitIntercept ? 1 : 0); // total parameters
     const dfResidual = n - k;
@@ -55,46 +60,43 @@ export abstract class BaseRegression {
       throw new Error("Not enough observations for statistical inference");
     }
 
-    // Mean of y
-    let yMean = 0;
-    for (let i = 0; i < n; i++) yMean += this._y[i]!;
-    yMean /= n;
+    // The null model the fit is compared with: the mean of y, or zero without an intercept
+    let nullPrediction = 0;
+    if (this._fitIntercept) {
+      let total = 0;
+      let totalWeight = 0;
+      for (let i = 0; i < this._y.length; i++) {
+        total += w(i) * this._y[i]!;
+        totalWeight += w(i);
+      }
+      nullPrediction = total / totalWeight;
+    }
 
     // RSS and TSS
     let rss = 0;
     let tss = 0;
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < this._y.length; i++) {
       const residual = this._y[i]! - this._yHat[i]!;
-      rss += residual * residual;
-      const diff = this._y[i]! - yMean;
-      tss += diff * diff;
+      rss += w(i) * residual * residual;
+      const diff = this._y[i]! - nullPrediction;
+      tss += w(i) * diff * diff;
     }
+    // A target that never leaves the null prediction leaves nothing to explain; what the
+    // sums hold then is rounding error.
+    const used = this._y.filter((_, i) => w(i) > 0);
+    const constant = used.every((yi) => yi === (this._fitIntercept ? used[0]! : 0));
 
-    const rSquared = 1 - rss / tss;
-    const adjustedRSquared = 1 - ((1 - rSquared) * (n - 1)) / dfResidual;
+    const rSquared = constant ? 0 : 1 - rss / tss;
+    const adjustedRSquared = constant
+      ? 0
+      : 1 - ((1 - rSquared) * (n - (this._fitIntercept ? 1 : 0))) / dfResidual;
     const mse = rss / dfResidual;
     const residualStandardError = Math.sqrt(mse);
 
-    // Standard errors: SE = sqrt(diag(MSE * (X^T X)^{-1}))
-    // Use QR to compute (X^T X)^{-1} = R^{-1} * R^{-T}
+    // Standard errors: SE = sqrt(diag(MSE * (X^T W X)^{-1})), with (X^T W X)^{-1} = R^{-1} * R^{-T}
     const Xdesign = this._fitIntercept ? this.addInterceptColumn(this._X) : this._X;
-    const A = Matrix.fromArray(Xdesign);
-    const { R } = qrDecomposition(A);
-    const Rsq = R.submatrix(0, k, 0, k);
-
-    // Compute R^{-1} by solving R * Rinv = I column by column
-    const Rinv = Matrix.zeros(k, k);
-    for (let j = 0; j < k; j++) {
-      const ej = Matrix.zeros(k, 1);
-      ej.set(j, 0, 1);
-      const col = backSubstitution(Rsq, ej);
-      for (let i = 0; i < k; i++) {
-        Rinv.set(i, j, col.get(i, 0));
-      }
-    }
-
-    // (X^T X)^{-1} = R^{-1} * R^{-T}
-    const XtXinv = Rinv.multiply(Rinv.transpose());
+    const A = Matrix.fromArray(weights ? scaleRows(Xdesign, weights) : Xdesign);
+    const Rinv = this.inverseFactor(A);
 
     // Extract standard errors, t-stats, p-values, confidence intervals
     const standardErrors: number[] = [];
@@ -108,7 +110,9 @@ export abstract class BaseRegression {
       : [...this._coefficients];
 
     for (let i = 0; i < k; i++) {
-      const se = Math.sqrt(mse * XtXinv.get(i, i));
+      let norm = Rinv ? 0 : Number.NaN;
+      for (let j = i; Rinv && j < k; j++) norm = Math.hypot(norm, Rinv.get(i, j));
+      const se = residualStandardError * norm;
       const coeff = allCoeffs[i]!;
       const tStat = coeff / se;
       const pVal = tTestPValue(tStat, dfResidual);
@@ -121,12 +125,16 @@ export abstract class BaseRegression {
 
     // F-statistic
     const ess = tss - rss;
-    const fStatistic = p > 0 ? ess / p / (rss / dfResidual) : 0;
+    const fStatistic = p > 0 && !constant ? ess / p / (rss / dfResidual) : 0;
     const fPValue = p > 0 ? fTestPValue(fStatistic, p, dfResidual) : 1;
 
-    // AIC / BIC
-    const aic = n * Math.log(rss / n) + 2 * k;
-    const bic = n * Math.log(rss / n) + Math.log(n) * k;
+    // AIC / BIC, up to the constant n(1 + log 2π); weights enter the likelihood as σ²/w
+    const logWeights = weights
+      ? weights.reduce((sum, wi) => (wi > 0 ? sum + Math.log(wi) : sum), 0)
+      : 0;
+    const deviance = n * Math.log(rss / n) - logWeights;
+    const aic = deviance + 2 * k;
+    const bic = deviance + Math.log(n) * k;
 
     return {
       rSquared,
@@ -196,6 +204,18 @@ export abstract class BaseRegression {
   // Protected helpers
   // -------------------------------------------------------------------------
 
+  /**
+   * R⁻¹ of the design matrix, or null when its features are collinear. A penalised model fits those
+   * all the same, but its coefficients then have no standard error: they come out as NaN.
+   */
+  private inverseFactor(A: Matrix): Matrix | null {
+    try {
+      return invertUpperTriangular(reduceDesign(A).R);
+    } catch {
+      return null;
+    }
+  }
+
   protected normalizeInput(X: DataInput): DataMatrix {
     return normalizeModelInput(X);
   }
@@ -237,6 +257,14 @@ export abstract class BaseRegression {
       throw new Error("Model has not been fitted. Call fit() first.");
     }
   }
+}
+
+/** Rows multiplied by the square root of their weight: OLS on them is WLS on the original rows. */
+export function scaleRows(X: DataMatrix, weights: DataVector): DataMatrix {
+  return X.map((row, i) => {
+    const root = Math.sqrt(weights[i]!);
+    return row.map((value) => value * root);
+  });
 }
 
 function padRight(s: string, len: number): string {
