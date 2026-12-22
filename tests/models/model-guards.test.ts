@@ -169,3 +169,145 @@ describe("training data guards", () => {
     ).toThrow("finite numbers");
   });
 });
+
+// A fit that throws leaves the model as it was: same predictions, same statistics, same parameters.
+describe("failed refit", () => {
+  const X = [[1], [2], [3], [4], [5], [6]];
+  const y = [3, 5, 8, 9, 11, 14];
+  const labels = [0, 1, 0, 1, 1, 1];
+  const dependent = X.map(([x]) => [x!, 2 * x!, 7]);
+  const other = [10, 10, 10, 20, 20, 20];
+  const otherLabels = [1, 1, 1, 0, 0, 0];
+  const missing = [Number.NaN, 1, 2, 3, 4, 5];
+  const unitsTooSmall = X.map(([x]) => [x! * 1e-310]);
+  const linear = (model: LinearRegression) => ({
+    parameters: [model.intercept, ...model.coefficients],
+    residuals: model.residuals(),
+    statistics: model.statistics(),
+    summary: model.summary(),
+  });
+
+  const cases: {
+    name: string;
+    model: Predictor & { fit(X: DataInput, y: number[]): unknown };
+    y: number[];
+    refits: [DataInput, number[]][];
+    state?: (model: never) => unknown;
+  }[] = [
+    { name: "LinearRegression", model: new LinearRegression(), y, refits: [[dependent, other]] },
+    {
+      name: "PolynomialRegression",
+      model: new PolynomialRegression({ degree: 2 }),
+      y,
+      refits: [
+        [[1, 1, 1, 1, 1, 1], other],
+        [[1, 2, 1, 2, 1, 2], other],
+      ],
+    },
+    {
+      name: "WeightedRegression",
+      model: new WeightedRegression({ weights: [1, 2, 1, 2, 1, 2] }),
+      y,
+      refits: [[dependent, other]],
+    },
+    { name: "RobustRegression", model: new RobustRegression(), y, refits: [[dependent, other]] },
+    {
+      name: "RidgeRegression",
+      model: new RidgeRegression({ alpha: 0 }),
+      y,
+      refits: [[dependent, other]],
+    },
+    {
+      name: "LassoRegression",
+      model: new LassoRegression({ alpha: 0.01 }),
+      y,
+      refits: [
+        [dependent, missing],
+        [unitsTooSmall, other],
+      ],
+    },
+    {
+      name: "ElasticNet",
+      model: new ElasticNet({ alpha: 0.01 }),
+      y,
+      refits: [
+        [dependent, missing],
+        [unitsTooSmall, other],
+      ],
+    },
+    {
+      name: "LogisticRegression",
+      model: new LogisticRegression(),
+      y: labels,
+      refits: [
+        [dependent, otherLabels],
+        [dependent, other],
+      ],
+      state: (model: LogisticRegression) => [
+        model.intercept,
+        model.coefficients,
+        model.predictProbability(X),
+        model.statistics(),
+      ],
+    },
+    {
+      name: "MulticlassLogisticRegression",
+      model: new MulticlassLogisticRegression(),
+      y: [0, 0, 1, 1, 2, 2],
+      refits: [
+        [dependent, missing],
+        [unitsTooSmall, [5, 5, 5, 6, 6, 6]],
+      ],
+      state: (model: MulticlassLogisticRegression) => [
+        model.classes,
+        model.weights.toArray(),
+        model.predictProbability(X),
+        model.statistics(),
+      ],
+    },
+    {
+      name: "KNearestNeighbors",
+      model: new KNearestNeighbors({ k: 3 }),
+      y: labels,
+      refits: [
+        [dependent, missing],
+        [dependent.slice(0, 2), [1, 1]],
+      ],
+      state: (model: KNearestNeighbors) => model.neighbors([2]),
+    },
+    {
+      name: "NeuralNetwork",
+      // The second fit asks for more memory than an array can have
+      model: new NeuralNetwork({
+        layers: [{ units: 1_000_000 }],
+        epochs: 1,
+        learningRate: 1e-9,
+        task: "classification",
+      }),
+      y: labels,
+      refits: [[[new Array<number>(1_000_000).fill(1)], [7]]],
+      state: (model: NeuralNetwork) => model.predictRaw(X.slice(0, 2)),
+    },
+  ];
+
+  for (const { name, model, y: target, refits, state } of cases) {
+    test(`${name} keeps the previous fit`, () => {
+      model.fit(X, target);
+      const snapshot = () =>
+        structuredClone([model.predict(X), (state ?? linear)(model as never)] as unknown[]);
+      const before = snapshot();
+      for (const [refitX, refitY] of refits) {
+        expect(() => model.fit(refitX, refitY)).toThrow();
+        expect(snapshot()).toEqual(before);
+      }
+    });
+
+    test(`${name} stays unfitted when its first fit fails`, () => {
+      // biome-ignore lint/suspicious/noExplicitAny: every constructor takes its own options
+      const Model = model.constructor as any;
+      const fresh = new Model({ alpha: 0, k: 1, layers: [], weights: [1, 1, 1, 1, 1, 1] });
+      expect(() => fresh.fit(X, missing)).toThrow();
+      expect(() => fresh.predict(X)).toThrow("not been fitted");
+    });
+  }
+});

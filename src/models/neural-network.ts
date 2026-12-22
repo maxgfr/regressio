@@ -44,7 +44,6 @@ export class NeuralNetwork {
   private _epochs: number;
   private _task: "regression" | "classification";
   private _fitted = false;
-  private _outputSize = 0;
   private _classes: number[] = [];
   private _nFeatures = 0;
 
@@ -60,20 +59,21 @@ export class NeuralNetwork {
 
   private _layerConfigs: LayerConfig[];
 
-  private initializeLayers(inputSize: number, outputSize: number): void {
-    this._layers = [];
+  private initializeLayers(inputSize: number, outputSize: number): Layer[] {
+    const layers: Layer[] = [];
     let prevSize = inputSize;
 
     // Hidden layers
     for (const config of this._layerConfigs) {
-      this._layers.push(this.createLayer(prevSize, config.units, config.activation ?? "relu"));
+      layers.push(this.createLayer(prevSize, config.units, config.activation ?? "relu"));
       prevSize = config.units;
     }
 
     // Output layer
     const outputActivation =
       this._task === "classification" && outputSize > 1 ? "softmax" : "linear";
-    this._layers.push(this.createLayer(prevSize, outputSize, outputActivation));
+    layers.push(this.createLayer(prevSize, outputSize, outputActivation));
+    return layers;
   }
 
   private createLayer(inputSize: number, units: number, activation: ActivationFunction): Layer {
@@ -97,17 +97,14 @@ export class NeuralNetwork {
     validateTargets(y, Xmat.length);
 
     const inputSize = Xmat[0]!.length;
-    this._nFeatures = inputSize;
     const n = Xmat.length;
 
-    if (this._task === "classification") {
-      this._classes = [...new Set(y)].sort((a, b) => a - b);
-      this._outputSize = this._classes.length;
-    } else {
-      this._outputSize = 1;
-    }
+    const classes =
+      this._task === "classification" ? [...new Set(y)].sort((a, b) => a - b) : ([] as number[]);
+    const outputSize = this._task === "classification" ? classes.length : 1;
 
-    this.initializeLayers(inputSize, this._outputSize);
+    // The network of the previous fit is only replaced once this one is trained.
+    const layers = this.initializeLayers(inputSize, outputSize);
 
     // Training loop
     for (let epoch = 0; epoch < this._epochs; epoch++) {
@@ -115,22 +112,25 @@ export class NeuralNetwork {
         const input = Xmat[i]!;
 
         // Forward pass
-        const activations = this.forward(input);
+        const activations = this.forward(layers, input);
 
         // Compute output error
         const outputLayer = activations[activations.length - 1]!;
-        const target = this.encodeTarget(y[i]!);
-        const outputError = new Float64Array(this._outputSize);
+        const target = this.encodeTarget(y[i]!, classes);
+        const outputError = new Float64Array(outputSize);
 
-        for (let j = 0; j < this._outputSize; j++) {
+        for (let j = 0; j < outputSize; j++) {
           outputError[j] = outputLayer[j]! - target[j]!;
         }
 
         // Backpropagation
-        this.backward(activations, outputError);
+        this.backward(layers, activations, outputError);
       }
     }
 
+    this._layers = layers;
+    this._classes = classes;
+    this._nFeatures = inputSize;
     this._fitted = true;
     return this;
   }
@@ -141,7 +141,7 @@ export class NeuralNetwork {
     validateFeatureCount(Xmat, this._nFeatures);
 
     return Xmat.map((row) => {
-      const activations = this.forward(row);
+      const activations = this.forward(this._layers, row);
       const output = activations[activations.length - 1]!;
 
       if (this._task === "classification") {
@@ -166,7 +166,7 @@ export class NeuralNetwork {
     const Xmat = normalizeModelInput(X);
     validateFeatureCount(Xmat, this._nFeatures);
     return Xmat.map((row) => {
-      const activations = this.forward(row);
+      const activations = this.forward(this._layers, row);
       return Array.from(activations[activations.length - 1]!);
     });
   }
@@ -175,11 +175,11 @@ export class NeuralNetwork {
   // Forward pass
   // ---------------------------------------------------------------------------
 
-  private forward(input: number[]): Float64Array[] {
+  private forward(layers: Layer[], input: number[]): Float64Array[] {
     const activations: Float64Array[] = [new Float64Array(input)];
 
     let current = new Float64Array(input);
-    for (const layer of this._layers) {
+    for (const layer of layers) {
       const z = new Float64Array(layer.units);
 
       // z = W^T * x + b
@@ -203,15 +203,15 @@ export class NeuralNetwork {
   // Backward pass (stochastic gradient descent)
   // ---------------------------------------------------------------------------
 
-  private backward(activations: Float64Array[], outputError: Float64Array): void {
+  private backward(layers: Layer[], activations: Float64Array[], outputError: Float64Array): void {
     // Compute all deltas first (before any weight updates)
-    const deltas: Float64Array[] = new Array(this._layers.length);
-    deltas[this._layers.length - 1] = outputError;
+    const deltas: Float64Array[] = new Array(layers.length);
+    deltas[layers.length - 1] = outputError;
 
-    for (let l = this._layers.length - 2; l >= 0; l--) {
-      const layer = this._layers[l]!;
+    for (let l = layers.length - 2; l >= 0; l--) {
+      const layer = layers[l]!;
       const output = activations[l + 1]!;
-      const nextLayer = this._layers[l + 1]!;
+      const nextLayer = layers[l + 1]!;
       const nextDelta = deltas[l + 1]!;
 
       const delta = new Float64Array(layer.units);
@@ -227,8 +227,8 @@ export class NeuralNetwork {
 
     // Now update all weights using the pre-computed deltas
     const lr = this._learningRate;
-    for (let l = 0; l < this._layers.length; l++) {
-      const layer = this._layers[l]!;
+    for (let l = 0; l < layers.length; l++) {
+      const layer = layers[l]!;
       const input = activations[l]!;
       const delta = deltas[l]!;
 
@@ -299,13 +299,13 @@ export class NeuralNetwork {
   // Helpers
   // ---------------------------------------------------------------------------
 
-  private encodeTarget(y: number): Float64Array {
+  private encodeTarget(y: number, classes: number[]): Float64Array {
     if (this._task === "regression") {
       return new Float64Array([y]);
     }
     // One-hot
-    const encoded = new Float64Array(this._outputSize);
-    const idx = this._classes.indexOf(y);
+    const encoded = new Float64Array(classes.length);
+    const idx = classes.indexOf(y);
     if (idx >= 0) encoded[idx] = 1;
     return encoded;
   }
