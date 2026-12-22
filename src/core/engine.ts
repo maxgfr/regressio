@@ -2,9 +2,11 @@
  * Computation engine abstraction.
  * WASM is auto-loaded at module init when available (silent fallback to TypeScript).
  *
- * Accelerated operations: matrix multiply/transpose/add/subtract/scale/dot/norm/determinant,
- * QR/Cholesky/SVD/eigenvalues, forward/back substitution, coordinate descent (Lasso/ElasticNet),
- * softmax, KNN distance matrices.
+ * Operations that public functions run in Rust: matrix multiply/transpose/add/subtract/scale/dot/
+ * norm/determinant, SVD (condition number), coordinate descent (Lasso/ElasticNet), IRLS (logistic),
+ * softmax, KNN distance matrices, correlation matrix, VIF and bootstrap. QR, Cholesky, eigenvalues
+ * and forward/back substitution are only reached through core/decompositions.ts, which no model
+ * uses: the least-squares fits run in TypeScript (core/design.ts).
  */
 
 interface WasmModule {
@@ -41,7 +43,6 @@ interface WasmModule {
     tolerance: number,
     n: number,
     p: number,
-    fit_intercept: boolean,
   ): Float64Array;
   softmax_rows(data: Float64Array, rows: number, cols: number): Float64Array;
   euclidean_distances(
@@ -73,7 +74,8 @@ interface WasmModule {
     x: Float64Array,
     y: Float64Array,
     n: number,
-    k: number,
+    p: number,
+    fit_intercept: boolean,
     max_iter: number,
     tolerance: number,
   ): Float64Array;
@@ -236,9 +238,12 @@ export function engineEigenvalues(data: Float64Array, n: number): Float64Array |
 // Dispatch — Model algorithms
 // ===========================================================================
 
-/** Coordinate descent for Lasso/ElasticNet. Returns [intercept, ...coefficients] or null. */
+/**
+ * Coordinate descent for Lasso/ElasticNet on scaled columns, one after the other (p × n), and a
+ * centered target. Returns the p coefficients of the scaled columns or null.
+ */
 export function engineCoordinateDescent(
-  x: Float64Array,
+  columns: Float64Array,
   y: Float64Array,
   alpha: number,
   l1Ratio: number,
@@ -246,11 +251,10 @@ export function engineCoordinateDescent(
   tolerance: number,
   n: number,
   p: number,
-  fitIntercept: boolean,
 ): Float64Array | null {
   if (currentEngine.wasm) {
     return currentEngine.wasm.coordinate_descent(
-      x,
+      columns,
       y,
       alpha,
       l1Ratio,
@@ -258,7 +262,6 @@ export function engineCoordinateDescent(
       tolerance,
       n,
       p,
-      fitIntercept,
     );
   }
   return null;
@@ -331,15 +334,20 @@ export function engineVIF(x: Float64Array, n: number, p: number): Float64Array |
   return null;
 }
 
-/** Full IRLS logistic regression. x = design matrix (n×k), y = labels (n). Returns beta (k) or null. */
+/**
+ * Full IRLS logistic regression. x = scaled features (n×p, no intercept column), y = labels (n).
+ * Returns the prediction at x = 0, then the p coefficients, or null.
+ */
 export function engineIRLSLogistic(
   x: Float64Array,
   y: Float64Array,
   n: number,
-  k: number,
+  p: number,
+  fitIntercept: boolean,
   maxIter: number,
   tolerance: number,
 ): Float64Array | null {
-  if (currentEngine.wasm) return currentEngine.wasm.irls_logistic(x, y, n, k, maxIter, tolerance);
+  if (currentEngine.wasm)
+    return currentEngine.wasm.irls_logistic(x, y, n, p, fitIntercept, maxIter, tolerance);
   return null;
 }

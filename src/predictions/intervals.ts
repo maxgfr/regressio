@@ -1,6 +1,7 @@
-import { invertUpperTriangular, reduceDesign } from "../core/decompositions";
+import { LinearDesign } from "../core/design";
 import { tInverseCDF } from "../core/distributions";
-import { Matrix } from "../core/matrix";
+import { norm2 } from "../core/scale";
+import { normalizeModelInput } from "../models/input-validation";
 import type { DataMatrix, DataVector, PredictionInterval } from "../types";
 
 /**
@@ -16,13 +17,11 @@ export function confidenceInterval(
   fitIntercept = true,
   alpha = 0.05,
 ): PredictionInterval[] {
-  const { s, XtXinv, df } = computeBase(X, y, yHat, fitIntercept);
+  const { s, design, df } = computeBase(X, y, yHat, fitIntercept);
   const tCrit = tInverseCDF(1 - alpha / 2, df);
 
   return newX.map((row, idx) => {
-    const x0 = fitIntercept ? [1, ...row] : row;
-    const x0vec = Matrix.columnVector(x0);
-    const se = s * Math.sqrt(quadForm(XtXinv, x0vec));
+    const se = s * Math.sqrt(design.leverage(row));
     const predicted = newYHat[idx]!;
     return {
       predicted,
@@ -46,13 +45,11 @@ export function predictionInterval(
   fitIntercept = true,
   alpha = 0.05,
 ): PredictionInterval[] {
-  const { s, XtXinv, df } = computeBase(X, y, yHat, fitIntercept);
+  const { s, design, df } = computeBase(X, y, yHat, fitIntercept);
   const tCrit = tInverseCDF(1 - alpha / 2, df);
 
   return newX.map((row, idx) => {
-    const x0 = fitIntercept ? [1, ...row] : row;
-    const x0vec = Matrix.columnVector(x0);
-    const se = s * Math.sqrt(1 + quadForm(XtXinv, x0vec));
+    const se = s * Math.sqrt(1 + design.leverage(row));
     const predicted = newYHat[idx]!;
     return {
       predicted,
@@ -64,28 +61,13 @@ export function predictionInterval(
 
 // Shared computation
 function computeBase(X: DataMatrix, y: DataVector, yHat: DataVector, fitIntercept: boolean) {
-  const n = y.length;
-  const Xdesign = fitIntercept ? X.map((row) => [1, ...row]) : X;
-  const A = Matrix.fromArray(Xdesign);
-  const k = A.cols;
-  const df = n - k;
+  normalizeModelInput(X);
+  const design = new LinearDesign(X, { fitIntercept });
+  const df = y.length - X[0]!.length - (fitIntercept ? 1 : 0);
+  if (df <= 0) throw new Error("Not enough observations for an interval");
 
   // Residual standard error
-  let rss = 0;
-  for (let i = 0; i < n; i++) {
-    const r = y[i]! - yHat[i]!;
-    rss += r * r;
-  }
-  const s = Math.sqrt(rss / df);
+  const s = norm2(y.map((yi, i) => yi - yHat[i]!)) / Math.sqrt(df);
 
-  // (X^T X)^{-1} via QR
-  const Rinv = invertUpperTriangular(reduceDesign(A).R);
-  const XtXinv = Rinv.multiply(Rinv.transpose());
-
-  return { s, XtXinv, k, df };
-}
-
-function quadForm(M: Matrix, v: Matrix): number {
-  const Mv = M.multiply(v);
-  return v.dot(Mv);
+  return { s, design, df };
 }

@@ -1,5 +1,5 @@
 /**
- * Bootstrap OLS: run n_bootstrap resamples via efficient QR solve (no Q formation).
+ * Bootstrap OLS: run n_bootstrap resamples, each solved by Householder QR (no Q formation).
  * Returns flat (n_bootstrap × n_params). NaN rows = singular sample.
  * @param {Float64Array} x
  * @param {Float64Array} y
@@ -38,9 +38,9 @@ export function cholesky(data, n) {
 
 /**
  * Lasso / Elastic Net coordinate descent.
- * Input: flat X (n×p row-major), y (n), params.
- * Returns [intercept, coeff_0, …, coeff_{p-1}].
- * @param {Float64Array} x
+ * Input: scaled columns of X one after the other (p×n), zero when constant, and centered y (n).
+ * Returns the coefficients of the scaled columns.
+ * @param {Float64Array} columns
  * @param {Float64Array} y
  * @param {number} alpha
  * @param {number} l1_ratio
@@ -48,15 +48,14 @@ export function cholesky(data, n) {
  * @param {number} tolerance
  * @param {number} n
  * @param {number} p
- * @param {boolean} fit_intercept
  * @returns {Float64Array}
  */
-export function coordinate_descent(x, y, alpha, l1_ratio, max_iter, tolerance, n, p, fit_intercept) {
-    const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_malloc);
+export function coordinate_descent(columns, y, alpha, l1_ratio, max_iter, tolerance, n, p) {
+    const ptr0 = passArrayF64ToWasm0(columns, wasm.__wbindgen_malloc);
     const len0 = WASM_VECTOR_LEN;
     const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_malloc);
     const len1 = WASM_VECTOR_LEN;
-    const ret = wasm.coordinate_descent(ptr0, len0, ptr1, len1, alpha, l1_ratio, max_iter, tolerance, n, p, fit_intercept);
+    const ret = wasm.coordinate_descent(ptr0, len0, ptr1, len1, alpha, l1_ratio, max_iter, tolerance, n, p);
     var v3 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
     wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
     return v3;
@@ -159,23 +158,24 @@ export function frobenius_norm(a) {
 
 /**
  * Full IRLS (Newton-Raphson) for binary logistic regression.
- * x: design matrix (n × k, row-major, INCLUDING intercept column if needed)
- * y: binary labels (0/1), length n
- * Returns: beta coefficients (length k), all NaN when the features are collinear
+ * x: features scaled to unit spread (n × p, row-major, no intercept column), known to determine
+ * the coefficients. y: binary labels (0/1), length n.
+ * Returns the log-odds at x = 0, then the p coefficients.
  * @param {Float64Array} x
  * @param {Float64Array} y
  * @param {number} n
- * @param {number} k
+ * @param {number} p
+ * @param {boolean} fit_intercept
  * @param {number} max_iter
  * @param {number} tolerance
  * @returns {Float64Array}
  */
-export function irls_logistic(x, y, n, k, max_iter, tolerance) {
+export function irls_logistic(x, y, n, p, fit_intercept, max_iter, tolerance) {
     const ptr0 = passArrayF64ToWasm0(x, wasm.__wbindgen_malloc);
     const len0 = WASM_VECTOR_LEN;
     const ptr1 = passArrayF64ToWasm0(y, wasm.__wbindgen_malloc);
     const len1 = WASM_VECTOR_LEN;
-    const ret = wasm.irls_logistic(ptr0, len0, ptr1, len1, n, k, max_iter, tolerance);
+    const ret = wasm.irls_logistic(ptr0, len0, ptr1, len1, n, p, fit_intercept, max_iter, tolerance);
     var v3 = getArrayF64FromWasm0(ret[0], ret[1]).slice();
     wasm.__wbindgen_free(ret[0], ret[1] * 8, 8);
     return v3;
@@ -363,9 +363,8 @@ export function vector_dot(a, b) {
 }
 
 /**
- * VIF of each column of X (n × p), all infinite when the columns are collinear.
- * For the design [1, X] = Q·R, VIF_j is the squared norm of row j of R⁻¹ times that of column j of
- * R without the intercept row. A constant column is part of the intercept: it is left out, and is 1.
+ * VIF of each column of X (n × p), all infinite when the columns are collinear. A constant column is
+ * part of the intercept: it is left out, and is 1.
  * @param {Float64Array} x
  * @param {number} n
  * @param {number} p

@@ -1,7 +1,9 @@
-import { invertUpperTriangular, reduceDesign, svd } from "../core/decompositions";
+import { svd } from "../core/decompositions";
+import { LinearDesign } from "../core/design";
 import { engineCorrelationMatrix, engineVIF } from "../core/engine";
 import { Matrix } from "../core/matrix";
-import { isConstantColumn } from "../preprocessing/scaling";
+import { scaleColumns } from "../core/scale";
+import { normalizeModelInput } from "../models/input-validation";
 import type { DataMatrix } from "../types";
 
 /**
@@ -13,6 +15,7 @@ import type { DataMatrix } from "../types";
  * VIF > 10 signals multicollinearity.
  */
 export function vif(X: DataMatrix): number[] {
+  normalizeModelInput(X);
   const n = X.length;
   const p = X[0]!.length;
   if (p < 2) return [1];
@@ -23,23 +26,21 @@ export function vif(X: DataMatrix): number[] {
   const wasmResult = engineVIF(xFlat, n, p);
   if (wasmResult) return Array.from(wasmResult);
 
-  // TypeScript fallback — for the design [1, X] = Q·R, VIF_j is the squared norm of row j of R⁻¹
-  // times that of column j of R without the intercept row, the centered sum of squares of x_j.
-  // A constant feature is part of the intercept and inflates nothing.
-  const varying = Array.from({ length: p }, (_, j) => j).filter((j) => !isConstantColumn(X, j));
-  const design = Matrix.fromArray(X.map((row) => [1, ...varying.map((j) => row[j]!)]));
-  let R: Matrix;
+  // TypeScript fallback. A constant feature is part of the intercept and inflates nothing.
+  const { scales } = scaleColumns(X, true);
+  const varying = scales.map((_, j) => j).filter((j) => scales[j]! > 0);
+  const result = new Array<number>(p).fill(1);
   try {
-    R = reduceDesign(design).R;
+    const design = new LinearDesign(
+      X.map((row) => varying.map((j) => row[j]!)),
+      { fitIntercept: true },
+    );
+    design.varianceInflation().forEach((value, i) => {
+      result[varying[i]!] = value;
+    });
   } catch {
     return new Array<number>(p).fill(Infinity);
   }
-  const rows = invertUpperTriangular(R).toArray();
-  const columns = R.transpose().toArray();
-  const result = new Array<number>(p).fill(1);
-  varying.forEach((feature, i) => {
-    result[feature] = (Math.hypot(...rows[i + 1]!) * Math.hypot(...columns[i + 1]!.slice(1))) ** 2;
-  });
   return result;
 }
 
@@ -48,6 +49,7 @@ export function vif(X: DataMatrix): number[] {
  * Returns p×p matrix of correlations.
  */
 export function correlationMatrix(X: DataMatrix): number[][] {
+  normalizeModelInput(X);
   const n = X.length;
   const p = X[0]!.length;
 
@@ -68,43 +70,12 @@ export function correlationMatrix(X: DataMatrix): number[][] {
   }
 
   // TypeScript fallback
-  const means: number[] = [];
-  for (let j = 0; j < p; j++) {
-    let sum = 0;
-    for (let i = 0; i < n; i++) sum += X[i]![j]!;
-    means.push(sum / n);
-  }
-
-  const stds: number[] = [];
-  for (let j = 0; j < p; j++) {
-    let sum = 0;
-    for (let i = 0; i < n; i++) {
-      const diff = X[i]![j]! - means[j]!;
-      sum += diff * diff;
-    }
-    stds.push(isConstantColumn(X, j) ? 0 : Math.sqrt(sum / n));
-  }
-
-  const corr: number[][] = [];
-  for (let j1 = 0; j1 < p; j1++) {
-    const row: number[] = [];
-    for (let j2 = 0; j2 < p; j2++) {
-      if (j1 === j2) {
-        row.push(1);
-      } else if (stds[j1] === 0 || stds[j2] === 0) {
-        row.push(0);
-      } else {
-        let sum = 0;
-        for (let i = 0; i < n; i++) {
-          sum += ((X[i]![j1]! - means[j1]!) / stds[j1]!) * ((X[i]![j2]! - means[j2]!) / stds[j2]!);
-        }
-        row.push(sum / n);
-      }
-    }
-    corr.push(row);
-  }
-
-  return corr;
+  const { columns } = scaleColumns(X, true);
+  return columns.map((a, j1) =>
+    columns.map((b, j2) =>
+      j1 === j2 ? 1 : a.reduce((sum, value, i) => sum + value * b[i]!, 0) / n,
+    ),
+  );
 }
 
 /**
@@ -112,6 +83,7 @@ export function correlationMatrix(X: DataMatrix): number[][] {
  * κ > 30 signals potential numerical instability from multicollinearity.
  */
 export function conditionNumber(X: DataMatrix): number {
+  normalizeModelInput(X);
   const A = Matrix.fromArray(X);
   const { S } = svd(A);
   const sMax = S[0] ?? 1;

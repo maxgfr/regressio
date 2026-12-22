@@ -1,41 +1,16 @@
+import { scaleColumns } from "../core/scale";
+import { normalizeModelInput } from "../models/input-validation";
 import type { DataMatrix, NormalizationParams, ScalingParams } from "../types";
-
-/**
- * Whether every value of column `j` is the same. Its computed standard deviation cannot tell: the
- * rounding error of the mean leaves it at 1e-10 for a column of 1000000.1, and a column measured in
- * tiny units has a real one just as small.
- */
-export function isConstantColumn(X: DataMatrix, j: number): boolean {
-  const first = X[0]![j]!;
-  return X.every((row) => row[j] === first);
-}
 
 /** Standardize (z-score): mean=0, std=1. Returns transformed data + params. */
 export function standardize(X: DataMatrix): { transformed: DataMatrix } & ScalingParams {
-  const n = X.length;
-  const p = X[0]!.length;
-  const means: number[] = [];
-  const stds: number[] = [];
-
-  for (let j = 0; j < p; j++) {
-    let sum = 0;
-    for (let i = 0; i < n; i++) sum += X[i]![j]!;
-    const mean = sum / n;
-    means.push(mean);
-
-    let sqSum = 0;
-    for (let i = 0; i < n; i++) sqSum += (X[i]![j]! - mean) ** 2;
-    stds.push(isConstantColumn(X, j) ? 0 : Math.sqrt(sqSum / n));
-  }
-
-  const transformed = X.map((row) =>
-    row.map((val, j) => {
-      const std = stds[j]!;
-      return std > 0 ? (val - means[j]!) / std : 0;
-    }),
-  );
-
-  return { transformed, means, stds };
+  normalizeModelInput(X);
+  const { columns, means, scales } = scaleColumns(X, true);
+  return {
+    transformed: X.map((_, i) => columns.map((column) => column[i]!)),
+    means: means.map(({ center, offset }) => center + offset),
+    stds: scales,
+  };
 }
 
 /** Inverse of standardize: restore original scale. */

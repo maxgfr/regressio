@@ -1,4 +1,5 @@
 import { engineBootstrapOLS } from "../core/engine";
+import { norm2 } from "../core/scale";
 import { normalizeModelInput, validateCount, validateTargets } from "../models/input-validation";
 import { LinearRegression } from "../models/linear-regression";
 import type { BootstrapResult, DataMatrix, DataVector } from "../types";
@@ -106,8 +107,7 @@ function aggregateBootstrapArrays(
     const mean = samples.reduce((a, b) => a + b, 0) / samples.length;
     coefficients.push(mean);
 
-    const variance = samples.reduce((sum, x) => sum + (x - mean) ** 2, 0) / (samples.length - 1);
-    standardErrors.push(Math.sqrt(variance));
+    standardErrors.push(norm2(samples.map((x) => x - mean)) / Math.sqrt(samples.length - 1));
 
     const sorted = [...samples].sort((a, b) => a - b);
     const loIdx = Math.floor((alpha / 2) * sorted.length);

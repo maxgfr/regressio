@@ -8,6 +8,7 @@ import {
   isWasmActive,
 } from "./engine";
 import { Matrix } from "./matrix";
+import { norm2 } from "./scale";
 
 // ---------------------------------------------------------------------------
 // QR Decomposition (Householder reflections)
@@ -90,102 +91,6 @@ export function qrDecomposition(A: Matrix): QRResult {
   }
 
   return { Q, R };
-}
-
-/** Euclidean norm, scaled by the largest entry so that it neither overflows nor underflows. */
-function norm2(x: Float64Array): number {
-  let max = 0;
-  for (let i = 0; i < x.length; i++) max = Math.max(max, Math.abs(x[i]!));
-  if (max === 0 || !Number.isFinite(max)) return max;
-  let sum = 0;
-  for (let i = 0; i < x.length; i++) sum += (x[i]! / max) ** 2;
-  return max * Math.sqrt(sum);
-}
-
-// ---------------------------------------------------------------------------
-// Least squares
-// ---------------------------------------------------------------------------
-
-/**
- * Below this share of a column's norm, what is left of it once the previous columns are
- * projected out counts as rounding error: the column is a combination of them. Each projection
- * sums n products, so that error grows with n: up to about 0.4·n·ε for a full set of dummies.
- */
-function rankTolerance(n: number): number {
-  return Math.max(1e-12, 10 * n * Number.EPSILON);
-}
-
-/**
- * Householder reduction of the n×k design matrix `A`, applied to `b` as it goes: the n×n matrix Q
- * is never formed, so n is only bounded by the data itself. Returns the k×k upper triangular R and
- * the first k entries of Qᵀb. Throws when there are fewer rows than columns, or when a column is a
- * linear combination of the others (a constant feature next to the intercept, a full set of dummies).
- */
-export function reduceDesign(A: Matrix, b?: ArrayLike<number>): { R: Matrix; Qtb: Float64Array } {
-  const n = A.rows;
-  const k = A.cols;
-  if (n < k) {
-    throw new Error(`Not enough observations: ${n} rows for ${k} parameters`);
-  }
-
-  // Column-major: every inner loop runs down one column.
-  const columns = Array.from({ length: k }, (_, j) => {
-    const column = new Float64Array(n);
-    for (let i = 0; i < n; i++) column[i] = A.data[i * k + j]!;
-    return column;
-  });
-  const rhs = b ? Float64Array.from(b) : new Float64Array(n);
-  const R = Matrix.zeros(k, k);
-
-  for (let j = 0; j < k; j++) {
-    const column = columns[j]!;
-    const below = column.subarray(j);
-    const norm = norm2(below);
-    if (!(norm > rankTolerance(n) * norm2(column))) {
-      throw new Error("Matrix is singular or near-singular (constant or collinear features)");
-    }
-
-    const alpha = below[0]! >= 0 ? -norm : norm;
-    const v = Float64Array.from(below);
-    v[0] -= alpha;
-    const vNorm = norm2(v);
-    for (let i = 0; i < v.length; i++) v[i] /= vNorm;
-
-    for (let c = j + 1; c < k; c++) reflect(v, columns[c]!.subarray(j));
-    reflect(v, rhs.subarray(j));
-
-    for (let i = 0; i < j; i++) R.set(i, j, column[i]!);
-    R.set(j, j, alpha);
-  }
-
-  return { R, Qtb: rhs.slice(0, k) };
-}
-
-/** x −= 2·v·(vᵀx), v a unit vector. */
-function reflect(v: Float64Array, x: Float64Array): void {
-  let dot = 0;
-  for (let i = 0; i < v.length; i++) dot += v[i]! * x[i]!;
-  for (let i = 0; i < v.length; i++) x[i] -= 2 * v[i]! * dot;
-}
-
-/** Coefficients minimising ‖Aβ − b‖ (see {@link reduceDesign} for what throws). */
-export function leastSquares(A: Matrix, b: ArrayLike<number>): number[] {
-  const { R, Qtb } = reduceDesign(A, b);
-  return backSubstitution(R, new Matrix(R.cols, 1, Qtb)).toFlatArray();
-}
-
-/** Inverse of an upper triangular matrix. (AᵀA)⁻¹ = R⁻¹·R⁻ᵀ for the R of {@link reduceDesign}. */
-export function invertUpperTriangular(R: Matrix): Matrix {
-  const k = R.cols;
-  const inverse = Matrix.zeros(k, k);
-  for (let j = 0; j < k; j++) {
-    for (let i = j; i >= 0; i--) {
-      let sum = i === j ? 1 : 0;
-      for (let c = i + 1; c <= j; c++) sum -= R.get(i, c) * inverse.get(c, j);
-      inverse.set(i, j, sum / R.get(i, i));
-    }
-  }
-  return inverse;
 }
 
 /** Back-substitution for upper triangular system Rx = b. */
@@ -343,8 +248,14 @@ export function svd(A: Matrix): SVDResult {
     }
   }
 
-  // Work on a copy: we'll iteratively orthogonalize the columns
-  const W = A.clone();
+  // Work on a copy: we'll iteratively orthogonalize the columns. The rotations use squares of the
+  // entries, which overflow or vanish unless the largest one is brought to 1 first.
+  const unit = A.data.reduce((max, value) => Math.max(max, Math.abs(value)), 0) || 1;
+  const W = new Matrix(
+    m,
+    n,
+    A.data.map((value) => value / unit),
+  );
   const V = Matrix.identity(n);
 
   const maxIter = 100;
@@ -367,7 +278,7 @@ export function svd(A: Matrix): SVDResult {
           apq += wp * wq;
         }
 
-        if (Math.abs(apq) <= tol * Math.sqrt(app * aqq)) continue;
+        if (Math.abs(apq) <= tol * Math.sqrt(app) * Math.sqrt(aqq)) continue;
         converged = false;
 
         // Jacobi rotation angle
@@ -410,12 +321,12 @@ export function svd(A: Matrix): SVDResult {
     .map((_, j) => j)
     .sort((a, b) => norms[b]! - norms[a]!)
     .slice(0, k);
-  const sortedS = order.map((j) => norms[j]!);
+  const sortedS = order.map((j) => norms[j]! * unit);
   const sortedU = Matrix.zeros(m, k);
   const sortedV = Matrix.zeros(n, k);
   for (let j = 0; j < k; j++) {
     const source = order[j]!;
-    const norm = sortedS[j]!;
+    const norm = norms[source]!;
     for (let i = 0; i < m; i++) {
       sortedU.set(i, j, norm > 0 ? W.get(i, source) / norm : 0);
     }

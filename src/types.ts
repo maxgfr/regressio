@@ -54,14 +54,14 @@ export interface RobustOptions extends BaseModelOptions {
   tuningConstant?: number;
   /** Maximum IRLS iterations (default: 50). */
   maxIterations?: number;
-  /** Convergence tolerance (default: 1e-4). */
+  /** Convergence tolerance: change of the predictions, as a share of the residual scale (default: 1e-4). */
   tolerance?: number;
 }
 
 export interface LogisticOptions extends BaseModelOptions {
   /** Maximum iterations for IRLS (default: 100). */
   maxIterations?: number;
-  /** Convergence tolerance (default: 1e-6). */
+  /** Convergence tolerance: change of the coefficients of the scaled features (default: 1e-6). */
   tolerance?: number;
 }
 

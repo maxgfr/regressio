@@ -1,5 +1,7 @@
+import { type LinearFit, linearFit, predictLinear } from "../core/design";
 import { engineSoftmaxRows } from "../core/engine";
 import { Matrix } from "../core/matrix";
+import { scaleColumns } from "../core/scale";
 import type { DataInput, DataMatrix, DataVector } from "../types";
 import { normalizeModelInput, validateFeatureCount, validateTargets } from "./input-validation";
 
@@ -10,7 +12,7 @@ export interface MulticlassLogisticOptions {
   maxIterations?: number;
   /** Convergence tolerance (default: 1e-6). */
   tolerance?: number;
-  /** Learning rate (default: 0.1). */
+  /** Learning rate, on features scaled to unit spread (default: 0.1). */
   learningRate?: number;
 }
 
@@ -27,17 +29,19 @@ export interface MulticlassStatistics {
 }
 
 /**
- * Multiclass Logistic Regression (multinomial) via softmax + gradient descent.
+ * Multiclass Logistic Regression (multinomial) via softmax + gradient descent. The descent runs on
+ * features scaled to unit spread, so that it does not depend on their units; the weights are
+ * returned for the features as given.
  * Supports any number of classes (labels must be integers 0, 1, ..., K-1).
  */
 export class MulticlassLogisticRegression {
   private _weights: Matrix = Matrix.zeros(0, 0); // (k x nClasses) weight matrix
+  private _fits: LinearFit[] = []; // the same weights, one linear predictor per class
   private _fitted = false;
   private _fitIntercept: boolean;
   private _maxIterations: number;
   private _tolerance: number;
   private _learningRate: number;
-  private _nClasses = 0;
   private _classes: number[] = [];
 
   private _X: DataMatrix = [];
@@ -72,43 +76,35 @@ export class MulticlassLogisticRegression {
   fit(X: DataInput, y: DataVector): this {
     const Xmat = normalizeModelInput(X);
     validateTargets(y, Xmat.length);
-    this._nFeatures = Xmat[0]!.length;
-
-    this._X = Xmat;
-    this._y = y;
 
     // Detect classes
-    this._classes = [...new Set(y)].sort((a, b) => a - b);
-    this._nClasses = this._classes.length;
-
-    // Validate labels are 0..K-1
-    for (const yi of y) {
-      if (!this._classes.includes(yi)) {
-        throw new Error(`Unexpected label ${yi}`);
-      }
-    }
+    const classes = [...new Set(y)].sort((a, b) => a - b);
 
     const n = Xmat.length;
-    const Xdesign = this._fitIntercept ? Xmat.map((row) => [1, ...row]) : Xmat;
-    const k = Xdesign[0]!.length;
-    const K = this._nClasses;
+    const { columns, means, scales } = scaleColumns(Xmat, this._fitIntercept);
+    const design = this._fitIntercept ? [new Float64Array(n).fill(1), ...columns] : columns;
+    const k = design.length;
+    const K = classes.length;
 
     // One-hot encode y: (n x K)
     const Y = Matrix.zeros(n, K);
     for (let i = 0; i < n; i++) {
-      const classIdx = this._classes.indexOf(y[i]!);
+      const classIdx = classes.indexOf(y[i]!);
       Y.set(i, classIdx, 1);
     }
 
     // Initialize weights: (k x K)
-    this._weights = Matrix.zeros(k, K);
+    const weights = Matrix.zeros(k, K);
 
-    const XMat = Matrix.fromArray(Xdesign);
+    const XMat = Matrix.zeros(n, k);
+    design.forEach((column, j) => {
+      for (let i = 0; i < n; i++) XMat.set(i, j, column[i]!);
+    });
 
     // Gradient descent
     for (let iter = 0; iter < this._maxIterations; iter++) {
       // Compute probabilities: P = softmax(X * W), shape (n x K)
-      const scores = XMat.multiply(this._weights); // (n x K)
+      const scores = XMat.multiply(weights); // (n x K)
       const wasmP = engineSoftmaxRows(scores.data, n, K);
       let P: Matrix;
       if (wasmP) {
@@ -133,13 +129,31 @@ export class MulticlassLogisticRegression {
       let maxChange = 0;
       for (let i = 0; i < grad.data.length; i++) {
         const delta = this._learningRate * grad.data[i]!;
-        this._weights.data[i] -= delta;
+        weights.data[i] -= delta;
         maxChange = Math.max(maxChange, Math.abs(delta));
       }
 
       if (maxChange < this._tolerance) break;
     }
 
+    // Back to the features as given
+    const first = this._fitIntercept ? 1 : 0;
+    const fits = classes.map((_, c) =>
+      linearFit(
+        scales.map((scale, j) => (scale > 0 ? weights.get(j + first, c) / scale : 0)),
+        means,
+        this._fitIntercept ? weights.get(0, c) : 0,
+      ),
+    );
+    const rows = this._fitIntercept ? [fits.map((fit) => fit.intercept)] : [];
+    for (let j = 0; j < scales.length; j++) rows.push(fits.map((fit) => fit.coefficients[j]!));
+
+    this._weights = Matrix.fromArray(rows);
+    this._fits = fits;
+    this._classes = classes;
+    this._nFeatures = scales.length;
+    this._X = Xmat;
+    this._y = y;
     this._fitted = true;
     return this;
   }
@@ -165,18 +179,8 @@ export class MulticlassLogisticRegression {
     if (!this._fitted) throw new Error("Model has not been fitted. Call fit() first.");
     const Xmat = normalizeModelInput(X);
     validateFeatureCount(Xmat, this._nFeatures);
-    const Xdesign = this._fitIntercept ? Xmat.map((row) => [1, ...row]) : Xmat;
-    const XMat = Matrix.fromArray(Xdesign);
-    const scores = XMat.multiply(this._weights);
-    const K = this._nClasses;
-
-    const result: number[][] = [];
-    for (let i = 0; i < Xmat.length; i++) {
-      const logits: number[] = [];
-      for (let c = 0; c < K; c++) logits.push(scores.get(i, c));
-      result.push(this.softmax(logits));
-    }
-    return result;
+    const scores = this._fits.map((fit) => predictLinear(fit, Xmat));
+    return Xmat.map((_, i) => this.softmax(scores.map((score) => score[i]!)));
   }
 
   statistics(): MulticlassStatistics {
@@ -184,7 +188,7 @@ export class MulticlassLogisticRegression {
 
     const predicted = this.predict(this._X);
     const n = this._y.length;
-    const K = this._nClasses;
+    const K = this._classes.length;
 
     // Accuracy
     let correct = 0;

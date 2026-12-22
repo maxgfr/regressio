@@ -1,5 +1,6 @@
-import { reduceDesign } from "../core/decompositions";
-import { Matrix } from "../core/matrix";
+import { LinearDesign } from "../core/design";
+import { norm2 } from "../core/scale";
+import { normalizeModelInput } from "../models/input-validation";
 import type { DataMatrix, DataVector, ResidualDiagnostics } from "../types";
 
 /**
@@ -18,18 +19,14 @@ export function residualDiagnostics(
   const n = y.length;
   const raw = y.map((yi, i) => yi - yHat[i]!);
 
-  // Build design matrix
-  const Xdesign = fitIntercept ? X.map((row) => [1, ...row]) : X;
-  const k = Xdesign[0]!.length;
+  const k = X[0]!.length + (fitIntercept ? 1 : 0);
   if (n <= k) {
     throw new Error("Not enough observations for residual diagnostics");
   }
-  const leverageValues = hatDiagonal(Xdesign);
+  const leverageValues = leverage(X, fitIntercept);
 
   // Residual standard error
-  let rss = 0;
-  for (const r of raw) rss += r * r;
-  const s = Math.sqrt(rss / (n - k));
+  const s = norm2(raw) / Math.sqrt(n - k);
 
   // Studentized residuals: e_i* = e_i / (s * sqrt(1 - h_ii))
   const studentized = raw.map((r, i) => {
@@ -54,28 +51,9 @@ export function residualDiagnostics(
 
 /** Compute just the leverage (hat matrix diagonal) values. */
 export function leverage(X: DataMatrix, fitIntercept = true): number[] {
-  const Xdesign = fitIntercept ? X.map((row) => [1, ...row]) : X;
-  return hatDiagonal(Xdesign);
-}
-
-/**
- * Hat matrix diagonal: h_ii = x_i (X^T X)^{-1} x_i^T = ‖R^{-T} x_i‖², by forward substitution
- * on R^T, which needs no n×n matrix.
- */
-function hatDiagonal(Xdesign: DataMatrix): number[] {
-  const { R } = reduceDesign(Matrix.fromArray(Xdesign));
-  const k = R.cols;
-  const z = new Float64Array(k);
-  return Xdesign.map((row) => {
-    let h = 0;
-    for (let j = 0; j < k; j++) {
-      let sum = row[j]!;
-      for (let c = 0; c < j; c++) sum -= R.get(c, j) * z[c]!;
-      z[j] = sum / R.get(j, j);
-      h += z[j]! * z[j]!;
-    }
-    return h;
-  });
+  normalizeModelInput(X);
+  const design = new LinearDesign(X, { fitIntercept });
+  return X.map((row) => design.leverage(row));
 }
 
 /** Compute Cook's distance for each observation. */

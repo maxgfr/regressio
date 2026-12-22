@@ -20,54 +20,87 @@ fn matrix_multiply_internal(
     result
 }
 
-/// Euclidean norm, scaled by the largest entry so that it neither overflows nor underflows.
+/// Euclidean norm that neither overflows nor underflows (same as norm2 in scale.ts).
 fn norm2(x: &[f64]) -> f64 {
-    let max = x.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let sum: f64 = x.iter().map(|v| v * v).sum();
+    // Between these bounds no square overflowed, and one that vanished would not have counted.
+    if sum > 1e-280 && sum < 1e280 { return sum.sqrt(); }
+
+    let max = x.iter().fold(0.0_f64, |m, v| if m.is_nan() || v.is_nan() { f64::NAN } else { m.max(v.abs()) });
     if max == 0.0 || !max.is_finite() { return max; }
     max * x.iter().map(|v| (v / max) * (v / max)).sum::<f64>().sqrt()
 }
 
-/// Below this share of a column's norm, what is left of it once the previous columns are projected
-/// out counts as rounding error, which grows with m (same as rankTolerance in decompositions.ts).
-fn rank_tolerance(m: usize) -> f64 {
-    (10.0 * m as f64 * f64::EPSILON).max(1e-12)
+/// Mean of the values as the sum of two numbers, center + offset (same as meanOf in scale.ts):
+/// (x - center) - offset keeps the digits of a spread that is tiny next to the mean.
+#[derive(Clone, Copy, Default)]
+struct Mean {
+    center: f64,
+    offset: f64,
 }
 
-/// Whether every value of column j is the same. Its computed deviation cannot tell: rounding of the
-/// mean leaves it above zero, and a column in tiny units has a real one just as small.
-fn is_constant_column(x: &[f64], n: usize, p: usize, j: usize) -> bool {
-    (1..n).all(|i| x[i * p + j] == x[j])
+impl Mean {
+    fn of(values: &[f64], weights: Option<&[f64]>) -> Mean {
+        let w = |i: usize| weights.map_or(1.0, |w| w[i]);
+        let total: f64 = (0..values.len()).map(w).sum();
+        let mut center = values.iter().enumerate().map(|(i, v)| w(i) * v).sum::<f64>() / total;
+        if !center.is_finite() {
+            center = values.iter().enumerate().map(|(i, v)| v * (w(i) / total)).sum();
+        }
+        let rest: f64 = values.iter().enumerate().map(|(i, v)| w(i) * (v - center)).sum();
+        Mean { center, offset: rest / total }
+    }
+
+    fn deviation(&self, value: f64) -> f64 {
+        value - self.center - self.offset
+    }
+}
+
+/// Rounding error of a value rounded when it was computed and when it was stored (see scale.ts).
+const DATA_ROUNDING: f64 = 2.0 * f64::EPSILON;
+
+/// A column centered (if it may be) and scaled to unit root mean square. The scale is zero when the
+/// spread is no more than rounding error (same as scaleColumns in scale.ts).
+struct ScaledColumn {
+    values: Vec<f64>,
+    mean: Mean,
+    scale: f64,
+    noise: f64,
+}
+
+/// Column j of the row-major n × p matrix x.
+fn scale_column(
+    x: &[f64], n: usize, p: usize, j: usize,
+    centered: bool, weights: Option<&[f64]>, total: f64,
+) -> ScaledColumn {
+    let mut values: Vec<f64> = (0..n).map(|i| x[i * p + j]).collect();
+    let root_mean_square = |column: &[f64]| -> f64 {
+        let norm = match weights {
+            Some(w) => norm2(&column.iter().zip(w).map(|(v, w)| v * w.sqrt()).collect::<Vec<_>>()),
+            None => norm2(column),
+        };
+        norm / total.sqrt()
+    };
+    let noise = DATA_ROUNDING * root_mean_square(&values);
+    let mean = if centered { Mean::of(&values, weights) } else { Mean::default() };
+    for v in values.iter_mut() { *v = mean.deviation(*v); }
+    let spread = root_mean_square(&values);
+    let scale = if spread > noise { spread } else { 0.0 };
+    for v in values.iter_mut() { *v = if scale > 0.0 { *v / scale } else { 0.0 }; }
+    ScaledColumn { values, mean, scale, noise }
 }
 
 /// Pearson correlation matrix; a constant column correlates with nothing (0).
 fn correlation_internal(x: &[f64], n: usize, p: usize) -> Vec<f64> {
-    let nf = n as f64;
-    let mut means = vec![0.0; p];
-    let mut stds = vec![0.0; p];
-    for j in 0..p {
-        for i in 0..n { means[j] += x[i * p + j]; }
-        means[j] /= nf;
-        if is_constant_column(x, n, p, j) { continue; }
-        let mut sum = 0.0;
-        for i in 0..n {
-            let d = x[i * p + j] - means[j];
-            sum += d * d;
-        }
-        stds[j] = (sum / nf).sqrt();
-    }
-
+    let columns: Vec<Vec<f64>> =
+        (0..p).map(|j| scale_column(x, n, p, j, true, None, n as f64).values).collect();
     let mut result = vec![0.0; p * p];
     for j1 in 0..p {
         result[j1 * p + j1] = 1.0;
         for j2 in (j1 + 1)..p {
-            if stds[j1] == 0.0 || stds[j2] == 0.0 { continue; }
-            let mut sum = 0.0;
-            for i in 0..n {
-                sum += ((x[i * p + j1] - means[j1]) / stds[j1])
-                     * ((x[i * p + j2] - means[j2]) / stds[j2]);
-            }
-            result[j1 * p + j2] = sum / nf;
-            result[j2 * p + j1] = sum / nf;
+            let sum: f64 = columns[j1].iter().zip(&columns[j2]).map(|(a, b)| a * b).sum();
+            result[j1 * p + j2] = sum / n as f64;
+            result[j2 * p + j1] = sum / n as f64;
         }
     }
     result
@@ -116,70 +149,104 @@ fn qr_decompose_internal(data: &[f64], m: usize, n: usize) -> (Vec<f64>, Vec<f64
     (q, r)
 }
 
-/// Householder reduction of the m×n matrix A, applied to b as it goes, without forming Q. Returns
-/// R (its first n rows, row-major with n columns) and Qᵀb, or None when a column is a combination
-/// of the others. O(mn²) instead of O(m²n).
-fn reduce_design(a_data: &[f64], b_data: &[f64], m: usize, n: usize) -> Option<(Vec<f64>, Vec<f64>)> {
-    if m < n { return None; }
-
-    let mut r = a_data.to_vec();
-    let mut qtb = b_data.to_vec();
-
-    let min_mn = m.min(n);
-    for k in 0..min_mn {
-        let len = m - k;
-
-        // Reflections keep the norm of the whole column, so this compares what is left of it
-        // below the diagonal with where it started.
-        let column: Vec<f64> = (0..m).map(|i| r[i * n + k]).collect();
-        let x_norm = norm2(&column[k..]);
-        if !(x_norm > rank_tolerance(m) * norm2(&column)) { return None; }
-
-        let alpha = if r[k * n + k] >= 0.0 { -x_norm } else { x_norm };
-
-        let mut v = vec![0.0; len];
-        v[0] = r[k * n + k] - alpha;
-        for i in 1..len {
-            v[i] = r[(k + i) * n + k];
-        }
-
-        let v_norm = norm2(&v);
-        for vi in v.iter_mut() { *vi /= v_norm; }
-
-        // Apply reflection to R[k:, k:]
-        for j in k..n {
-            let dot: f64 = (0..len).map(|i| v[i] * r[(k + i) * n + j]).sum();
-            for i in 0..len {
-                r[(k + i) * n + j] -= 2.0 * v[i] * dot;
-            }
-        }
-
-        // Apply reflection to b[k:]
-        let dot: f64 = (0..len).map(|i| v[i] * qtb[k + i]).sum();
-        for i in 0..len {
-            qtb[k + i] -= 2.0 * v[i] * dot;
-        }
-    }
-
-    r.truncate(n * n);
-    Some((r, qtb))
+/// x -= 2·v·(vᵀx), v a unit vector.
+fn reflect(v: &[f64], x: &mut [f64]) {
+    let dot: f64 = v.iter().zip(x.iter()).map(|(a, b)| a * b).sum();
+    for (value, vi) in x.iter_mut().zip(v) { *value -= 2.0 * vi * dot; }
 }
 
-/// Coefficients minimising ‖Ax − b‖, or None when A does not determine them.
-fn qr_solve_internal(a_data: &[f64], b_data: &[f64], m: usize, n: usize) -> Option<Vec<f64>> {
-    let (r, qtb) = reduce_design(a_data, b_data, m, n)?;
+/// Least squares on centered and scaled columns: the Rust version of LinearDesign in design.ts, where
+/// the rank decision is explained.
+struct Design<'a> {
+    weights: Option<&'a [f64]>,
+    centered: bool,
+    means: Vec<Mean>,
+    /// Norm of each centered column before scaling.
+    units: Vec<f64>,
+    reflectors: Vec<Vec<f64>>,
+    /// Upper triangular, by column.
+    r: Vec<Vec<f64>>,
+    /// Inverse of r, by row.
+    inverse: Vec<Vec<f64>>,
+}
 
-    // Back substitution: R[0:n, 0:n] * x = qtb[0:n]
-    let mut x = vec![0.0; n];
-    for i in (0..n).rev() {
-        let mut sum = qtb[i];
-        for j in (i + 1)..n {
-            sum -= r[i * n + j] * x[j];
+impl<'a> Design<'a> {
+    /// None when the row-major n × p matrix x does not determine the coefficients.
+    fn new(x: &[f64], n: usize, p: usize, fit_intercept: bool, weights: Option<&'a [f64]>) -> Option<Self> {
+        let used = weights.map_or(n, |w| w.iter().filter(|&&w| w > 0.0).count());
+        if used < p + fit_intercept as usize { return None; }
+        let total: f64 = weights.map_or(n as f64, |w| w.iter().sum());
+
+        let mut columns = Vec::with_capacity(p);
+        let mut means = Vec::with_capacity(p);
+        let mut units = Vec::with_capacity(p);
+        let mut noise = Vec::with_capacity(p);
+        for j in 0..p {
+            let column = scale_column(x, n, p, j, fit_intercept, weights, total);
+            if column.scale == 0.0 { return None; }
+            let root = total.sqrt();
+            columns.push((0..n).map(|i| {
+                column.values[i] / root * weights.map_or(1.0, |w| w[i].sqrt())
+            }).collect::<Vec<f64>>());
+            means.push(column.mean);
+            units.push(column.scale * root);
+            noise.push(column.noise / column.scale);
         }
-        x[i] = sum / r[i * n + i];
+
+        let mut reflectors = Vec::with_capacity(p);
+        let mut r: Vec<Vec<f64>> = Vec::with_capacity(p);
+        for j in 0..p {
+            let mut v = columns[j][j..].to_vec();
+            let norm = norm2(&v);
+            if !(norm > 0.0) { return None; }
+            let alpha = if v[0] >= 0.0 { -norm } else { norm };
+            v[0] -= alpha;
+            let v_norm = norm2(&v);
+            for vi in v.iter_mut() { *vi /= v_norm; }
+            for column in columns[(j + 1)..].iter_mut() { reflect(&v, &mut column[j..]); }
+            let mut entries = columns[j][..j].to_vec();
+            entries.push(alpha);
+            r.push(entries);
+            reflectors.push(v);
+        }
+
+        let mut inverse = vec![vec![0.0; p]; p];
+        for j in 0..p {
+            for i in (0..=j).rev() {
+                let mut sum = if i == j { 1.0 } else { 0.0 };
+                for c in (i + 1)..=j { sum -= r[c][i] * inverse[c][j]; }
+                inverse[i][j] = sum / r[i][i];
+            }
+        }
+        let factorization_error = (10.0 * n as f64 * f64::EPSILON).max(1e-12);
+        let dependence: f64 =
+            (0..p).map(|j| (factorization_error + noise[j]) * norm2(&inverse[j])).sum();
+        if !(dependence < 1.0) { return None; }
+
+        Some(Design { weights, centered: fit_intercept, means, units, reflectors, r, inverse })
     }
 
-    Some(x)
+    /// Intercept (0 without one), then the coefficients; None when they do not fit in a number.
+    fn fit(&self, y: &[f64]) -> Option<Vec<f64>> {
+        let p = self.units.len();
+        let mean = if self.centered { Mean::of(y, self.weights) } else { Mean::default() };
+        let mut rhs: Vec<f64> = y.iter().enumerate()
+            .map(|(i, v)| mean.deviation(*v) * self.weights.map_or(1.0, |w| w[i].sqrt()))
+            .collect();
+        for (j, v) in self.reflectors.iter().enumerate() { reflect(v, &mut rhs[j..]); }
+
+        let mut scaled = vec![0.0; p];
+        for i in (0..p).rev() {
+            let mut sum = rhs[i];
+            for j in (i + 1)..p { sum -= self.r[j][i] * scaled[j]; }
+            scaled[i] = sum / self.r[i][i];
+        }
+        let mut result = vec![mean.center + mean.offset; 1];
+        result.extend(scaled.iter().zip(&self.units).map(|(b, unit)| b / unit));
+        for (j, m) in self.means.iter().enumerate() { result[0] -= result[j + 1] * m.center; }
+        for (j, m) in self.means.iter().enumerate() { result[0] -= result[j + 1] * m.offset; }
+        if result.iter().all(|b| b.is_finite()) { Some(result) } else { None }
+    }
 }
 
 fn soft_threshold(rho: f64, lambda: f64) -> f64 {
@@ -382,7 +449,7 @@ pub fn vector_dot(a: &[f64], b: &[f64]) -> f64 {
 
 #[wasm_bindgen]
 pub fn frobenius_norm(a: &[f64]) -> f64 {
-    a.iter().map(|x| x * x).sum::<f64>().sqrt()
+    norm2(a)
 }
 
 #[wasm_bindgen]
@@ -486,7 +553,11 @@ pub fn svd(data: &[f64], rows: usize, cols: usize) -> Vec<f64> {
     let n = cols;
     let k = m.min(n);
 
-    let mut w = data.to_vec();
+    // The rotations use squares of the entries, which overflow or vanish unless the largest one is
+    // brought to 1 first.
+    let max = data.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let unit = if max > 0.0 { max } else { 1.0 };
+    let mut w: Vec<f64> = data.iter().map(|v| v / unit).collect();
     let mut v = vec![0.0; n * n];
     for i in 0..n { v[i * n + i] = 1.0; }
 
@@ -494,7 +565,7 @@ pub fn svd(data: &[f64], rows: usize, cols: usize) -> Vec<f64> {
         let mut converged = true;
         for p in 0..(n - 1) {
             for q in (p + 1)..n {
-                let (mut app, mut aqq, mut apq) = (0.0, 0.0, 0.0);
+                let (mut app, mut aqq, mut apq) = (0.0_f64, 0.0_f64, 0.0_f64);
                 for i in 0..m {
                     let wp = w[i * n + p];
                     let wq = w[i * n + q];
@@ -502,7 +573,7 @@ pub fn svd(data: &[f64], rows: usize, cols: usize) -> Vec<f64> {
                     aqq += wq * wq;
                     apq += wp * wq;
                 }
-                if apq.abs() <= 1e-12 * (app * aqq).sqrt() { continue; }
+                if apq.abs() <= 1e-12 * app.sqrt() * aqq.sqrt() { continue; }
                 converged = false;
 
                 let tau = (aqq - app) / (2.0 * apq);
@@ -536,7 +607,7 @@ pub fn svd(data: &[f64], rows: usize, cols: usize) -> Vec<f64> {
 
     // Sort ALL n columns descending by singular value, take top k
     let mut idx: Vec<usize> = (0..n).collect();
-    idx.sort_by(|a, b| svals[*b].partial_cmp(&svals[*a]).unwrap());
+    idx.sort_by(|a, b| svals[*b].total_cmp(&svals[*a]));
 
     let mut result = Vec::with_capacity(m * k + k + n * k);
     // U (m × k): normalized columns of W for top k indices
@@ -548,7 +619,7 @@ pub fn svd(data: &[f64], rows: usize, cols: usize) -> Vec<f64> {
         }
     }
     // S (k): top k singular values
-    for ji in 0..k { result.push(svals[idx[ji]]); }
+    for ji in 0..k { result.push(svals[idx[ji]] * unit); }
     // V (n × k): corresponding columns of V
     for i in 0..n {
         for ji in 0..k {
@@ -565,22 +636,23 @@ pub fn svd(data: &[f64], rows: usize, cols: usize) -> Vec<f64> {
 pub fn eigenvalues(data: &[f64], n: usize) -> Vec<f64> {
     if n == 0 { return vec![]; }
     if n == 1 { return vec![data[0]]; }
+
+    // The reduction squares the entries: bring the largest one to 1 first.
+    let unit = data.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    if unit == 0.0 { return vec![0.0; n]; }
+    let scaled: Vec<f64> = data.iter().map(|v| v / unit).collect();
     if n == 2 {
-        let a = data[0]; let d = data[3];
-        let b = data[1];
-        let tr = a + d;
-        let det = a * d - b * data[2];
-        let disc = (tr * tr - 4.0 * det).max(0.0).sqrt();
-        let mut eigs = vec![(tr + disc) / 2.0, (tr - disc) / 2.0];
-        eigs.sort_by(|a, b| b.partial_cmp(a).unwrap());
-        return eigs;
+        let (a, b, d) = (scaled[0], scaled[1], scaled[3]);
+        let mid = (a + d) / 2.0;
+        let radius = ((a - d) / 2.0).hypot(b);
+        return vec![(mid + radius) * unit, (mid - radius) * unit];
     }
 
-    let (mut diag, mut subdiag) = tridiagonalize(data, n);
+    let (mut diag, mut subdiag) = tridiagonalize(&scaled, n);
     subdiag.push(0.0);
     tqli(&mut diag, &mut subdiag, n);
-    diag.sort_by(|a, b| b.partial_cmp(a).unwrap());
-    diag
+    diag.sort_by(|a, b| b.total_cmp(a));
+    diag.iter().map(|v| v * unit).collect()
 }
 
 // ===========================================================================
@@ -588,91 +660,44 @@ pub fn eigenvalues(data: &[f64], n: usize) -> Vec<f64> {
 // ===========================================================================
 
 /// Lasso / Elastic Net coordinate descent.
-/// Input: flat X (n×p row-major), y (n), params.
-/// Returns [intercept, coeff_0, …, coeff_{p-1}].
+/// Input: scaled columns of X one after the other (p×n), zero when constant, and centered y (n).
+/// Returns the coefficients of the scaled columns.
 #[wasm_bindgen]
 pub fn coordinate_descent(
-    x: &[f64], y: &[f64],
+    columns: &[f64], y: &[f64],
     alpha: f64, l1_ratio: f64,
     max_iter: usize, tolerance: f64,
     n: usize, p: usize,
-    fit_intercept: bool,
 ) -> Vec<f64> {
     let nf = n as f64;
-
-    let mut x_means = vec![0.0; p];
-    let mut x_stds = vec![0.0; p];
-    for j in 0..p {
-        let mut sum = 0.0;
-        for i in 0..n { sum += x[i * p + j]; }
-        // Without an intercept nothing could absorb the shift: scale around zero instead.
-        if fit_intercept { x_means[j] = sum / nf; }
-    }
-    for j in 0..p {
-        if fit_intercept && is_constant_column(x, n, p, j) { continue; }
-        let mut sum = 0.0;
-        for i in 0..n {
-            let d = x[i * p + j] - x_means[j];
-            sum += d * d;
-        }
-        x_stds[j] = (sum / nf).sqrt();
-    }
-
-    let mut x_std = vec![0.0; n * p];
-    for i in 0..n {
-        for j in 0..p {
-            x_std[i * p + j] = if x_stds[j] > 0.0 {
-                (x[i * p + j] - x_means[j]) / x_stds[j]
-            } else { 0.0 };
-        }
-    }
-
-    let y_mean = if fit_intercept { y.iter().sum::<f64>() / nf } else { 0.0 };
-    let y_centered: Vec<f64> = y.iter().map(|&v| v - y_mean).collect();
-    // The coefficients are in units of y: on a target of 1e-6, 1e-4 would stop the first sweep.
-    let y_scale = (y_centered.iter().map(|v| v * v).sum::<f64>() / nf).sqrt();
-    let tolerance = tolerance * y_scale.min(1.0);
-
-    let mut col_norms_sq = vec![0.0; p];
-    for j in 0..p {
-        for i in 0..n {
-            col_norms_sq[j] += x_std[i * p + j] * x_std[i * p + j];
-        }
-    }
+    let l1 = nf * alpha * l1_ratio;
+    let l2 = nf * alpha * (1.0 - l1_ratio);
+    let col_norms_sq: Vec<f64> =
+        columns.chunks_exact(n).map(|column| column.iter().map(|v| v * v).sum()).collect();
 
     let mut beta = vec![0.0; p];
-    let mut residual = y_centered;
+    let mut residual = y.to_vec();
 
     for _iter in 0..max_iter {
         let mut max_change = 0.0_f64;
-        for j in 0..p {
-            if x_stds[j] == 0.0 { continue; }
+        for (j, column) in columns.chunks_exact(n).enumerate() {
+            if col_norms_sq[j] == 0.0 { continue; }
             let old = beta[j];
             let mut rho = 0.0;
             for i in 0..n {
-                rho += x_std[i * p + j] * (residual[i] + old * x_std[i * p + j]);
+                rho += column[i] * (residual[i] + old * column[i]);
             }
-            let l1 = nf * alpha * l1_ratio;
-            let l2 = nf * alpha * (1.0 - l1_ratio);
             beta[j] = soft_threshold(rho, l1) / (col_norms_sq[j] + l2);
             let change = beta[j] - old;
             if change != 0.0 {
-                for i in 0..n { residual[i] -= change * x_std[i * p + j]; }
+                for i in 0..n { residual[i] -= change * column[i]; }
             }
             max_change = max_change.max(change.abs());
         }
         if max_change <= tolerance { break; }
     }
 
-    let mut result = vec![0.0; p + 1];
-    let mut intercept = if fit_intercept { y_mean } else { 0.0 };
-    for j in 0..p {
-        let coeff = if x_stds[j] > 0.0 { beta[j] / x_stds[j] } else { 0.0 };
-        result[j + 1] = coeff;
-        if fit_intercept { intercept -= coeff * x_means[j]; }
-    }
-    result[0] = intercept;
-    result
+    beta
 }
 
 /// Row-wise softmax: (rows × cols) → probabilities.
@@ -703,14 +728,11 @@ pub fn euclidean_distances(
     n_train: usize, n_test: usize, dim: usize,
 ) -> Vec<f64> {
     let mut result = vec![0.0; n_test * n_train];
+    let mut difference = vec![0.0; dim];
     for i in 0..n_test {
         for j in 0..n_train {
-            let mut sum = 0.0;
-            for d in 0..dim {
-                let diff = test[i * dim + d] - train[j * dim + d];
-                sum += diff * diff;
-            }
-            result[i * n_train + j] = sum.sqrt();
+            for d in 0..dim { difference[d] = test[i * dim + d] - train[j * dim + d]; }
+            result[i * n_train + j] = norm2(&difference);
         }
     }
     result
@@ -741,7 +763,7 @@ pub fn correlation_matrix(x: &[f64], n: usize, p: usize) -> Vec<f64> {
     correlation_internal(x, n, p)
 }
 
-/// Bootstrap OLS: run n_bootstrap resamples via efficient QR solve (no Q formation).
+/// Bootstrap OLS: run n_bootstrap resamples, each solved by Householder QR (no Q formation).
 /// Returns flat (n_bootstrap × n_params). NaN rows = singular sample.
 #[wasm_bindgen]
 pub fn bootstrap_ols(
@@ -760,125 +782,78 @@ pub fn bootstrap_ols(
         ((*state >> 33) as usize) % n
     };
 
-    let mut x_design = vec![0.0; n * k];
-    let mut y_buf = vec![0.0; n];
+    let mut x_sample = vec![0.0; n * p];
+    let mut y_sample = vec![0.0; n];
 
     for b in 0..n_bootstrap {
         for i in 0..n {
             let idx = lcg_next(&mut rng_state);
-            if fit_intercept {
-                x_design[i * k] = 1.0;
-                for j in 0..p {
-                    x_design[i * k + j + 1] = x[idx * p + j];
-                }
-            } else {
-                for j in 0..p {
-                    x_design[i * k + j] = x[idx * p + j];
-                }
-            }
-            y_buf[i] = y[idx];
+            x_sample[i * p..(i + 1) * p].copy_from_slice(&x[idx * p..(idx + 1) * p]);
+            y_sample[i] = y[idx];
         }
 
-        if let Some(beta) = qr_solve_internal(&x_design, &y_buf, n, k) {
-            for j in 0..k {
-                result[b * k + j] = beta[j];
-            }
+        let fit = Design::new(&x_sample, n, p, fit_intercept, None).and_then(|d| d.fit(&y_sample));
+        if let Some(beta) = fit {
+            result[b * k..(b + 1) * k].copy_from_slice(&beta[(p + 1 - k)..]);
         }
     }
 
     result
 }
 
-/// VIF of each column of X (n × p), all infinite when the columns are collinear.
-/// For the design [1, X] = Q·R, VIF_j is the squared norm of row j of R⁻¹ times that of column j of
-/// R without the intercept row. A constant column is part of the intercept: it is left out, and is 1.
+/// VIF of each column of X (n × p), all infinite when the columns are collinear. A constant column is
+/// part of the intercept: it is left out, and is 1.
 #[wasm_bindgen]
 pub fn vif(x: &[f64], n: usize, p: usize) -> Vec<f64> {
     if p < 2 { return vec![1.0]; }
-    let varying: Vec<usize> = (0..p).filter(|&j| !is_constant_column(x, n, p, j)).collect();
-    let k = varying.len() + 1;
-    let mut design = Vec::with_capacity(n * k);
-    for i in 0..n {
-        design.push(1.0);
-        design.extend(varying.iter().map(|&j| x[i * p + j]));
-    }
-    let Some((r, _)) = reduce_design(&design, &vec![0.0; n], n, k) else {
+    let varying: Vec<usize> =
+        (0..p).filter(|&j| scale_column(x, n, p, j, true, None, n as f64).scale > 0.0).collect();
+    let kept: Vec<f64> =
+        (0..n).flat_map(|i| varying.iter().map(move |&j| x[i * p + j])).collect();
+    let Some(design) = Design::new(&kept, n, varying.len(), true, None) else {
         return vec![f64::INFINITY; p];
     };
 
-    // R⁻¹ column by column via back substitution
-    let mut inverse = vec![0.0; k * k];
-    for j in 0..k {
-        for i in (0..=j).rev() {
-            let mut sum = if i == j { 1.0 } else { 0.0 };
-            for c in (i + 1)..=j { sum -= r[i * k + c] * inverse[c * k + j]; }
-            inverse[i * k + j] = sum / r[i * k + i];
-        }
-    }
-
     let mut result = vec![1.0; p];
-    for (i, &feature) in varying.iter().enumerate() {
-        let j = i + 1;
-        let column: Vec<f64> = (1..=j).map(|row| r[row * k + j]).collect();
-        result[feature] = (norm2(&inverse[j * k..(j + 1) * k]) * norm2(&column)).powi(2);
+    for (row, &feature) in design.inverse.iter().zip(&varying) {
+        result[feature] = norm2(row).powi(2);
     }
     result
 }
 
 /// Full IRLS (Newton-Raphson) for binary logistic regression.
-/// x: design matrix (n × k, row-major, INCLUDING intercept column if needed)
-/// y: binary labels (0/1), length n
-/// Returns: beta coefficients (length k), all NaN when the features are collinear
+/// x: features scaled to unit spread (n × p, row-major, no intercept column), known to determine
+/// the coefficients. y: binary labels (0/1), length n.
+/// Returns the log-odds at x = 0, then the p coefficients.
 #[wasm_bindgen]
 pub fn irls_logistic(
     x: &[f64], y: &[f64],
-    n: usize, k: usize,
+    n: usize, p: usize,
+    fit_intercept: bool,
     max_iter: usize, tolerance: f64,
 ) -> Vec<f64> {
-    let mut beta = vec![0.0; k];
+    let mut beta = vec![0.0; p + 1];
+    let mut weights = vec![0.0; n];
+    let mut z = vec![0.0; n];
 
-    let mut eta = vec![0.0; n];
-    let mut xw = vec![0.0; n * k];
-    let mut zw = vec![0.0; n];
-
-    for iter in 0..max_iter {
-        // Compute linear predictor and probabilities
+    for _iter in 0..max_iter {
         for i in 0..n {
-            let mut sum = 0.0;
-            for j in 0..k {
-                sum += x[i * k + j] * beta[j];
-            }
-            eta[i] = sum;
-        }
-
-        // Build weighted X and z
-        for i in 0..n {
-            let pi = sigmoid(eta[i]).max(1e-15).min(1.0 - 1e-15);
+            let mut eta = beta[0];
+            for j in 0..p { eta += x[i * p + j] * beta[j + 1]; }
+            let pi = sigmoid(eta).max(1e-15).min(1.0 - 1e-15);
             let wi = pi * (1.0 - pi);
-            let sqrt_w = wi.max(1e-10).sqrt();
-            let z = eta[i] + (y[i] - pi) / wi;
-
-            for j in 0..k {
-                xw[i * k + j] = x[i * k + j] * sqrt_w;
-            }
-            zw[i] = z * sqrt_w;
+            weights[i] = wi.max(1e-10);
+            z[i] = eta + (y[i] - pi) / wi;
         }
 
-        // Solve WLS via efficient QR
-        let beta_new = match qr_solve_internal(&xw, &zw, n, k) {
-            Some(b) => b,
-            // The first weights are uniform, so the features themselves are collinear. Later on it
-            // is the classes that are separated: the weights vanish and the last estimate stands.
-            None if iter == 0 => return vec![f64::NAN; k],
-            None => break,
-        };
+        // The features themselves are not collinear: when this fails it is the classes that are
+        // separated. The weights vanish and the last estimate stands.
+        let fit = Design::new(x, n, p, fit_intercept, Some(&weights)).and_then(|d| d.fit(&z));
+        let Some(next) = fit else { break };
 
-        // Check convergence
-        let mut max_change = 0.0_f64;
-        for j in 0..k {
-            max_change = max_change.max((beta_new[j] - beta[j]).abs());
-            beta[j] = beta_new[j];
-        }
+        let max_change =
+            next.iter().zip(&beta).fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        beta = next;
 
         if max_change < tolerance { break; }
     }

@@ -193,19 +193,22 @@ describe("engine dispatch functions", () => {
   });
 
   test("engineCoordinateDescent returns result or null", () => {
+    // Two orthogonal columns of unit spread, one after the other: each coefficient is the mean
+    // product with y (3 and 1), brought towards zero by alpha.
     const result = engineCoordinateDescent(
-      new Float64Array([1, 2, 3, 4]),
-      new Float64Array([1, 2]),
+      new Float64Array([-1, -1, 1, 1, -1, 1, -1, 1]),
+      new Float64Array([-4, -2, 2, 4]),
       0.1,
       1,
       100,
-      1e-4,
+      1e-12,
+      4,
       2,
-      2,
-      true,
     );
     if (result) {
-      expect(result.length).toBe(3); // intercept + 2 coefficients
+      expect(result.length).toBe(2);
+      expect(result[0]).toBeCloseTo(2.9, 12);
+      expect(result[1]).toBeCloseTo(0.9, 12);
     } else {
       expect(result).toBeNull();
     }

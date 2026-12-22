@@ -1,6 +1,6 @@
-import { invertUpperTriangular, reduceDesign } from "../core/decompositions";
+import { LinearDesign, type LinearFit, predictLinear } from "../core/design";
 import { fTestPValue, tInverseCDF, tTestPValue } from "../core/distributions";
-import { Matrix } from "../core/matrix";
+import { meanOf, norm2 } from "../core/scale";
 import type {
   BaseModelOptions,
   DataInput,
@@ -8,7 +8,7 @@ import type {
   DataVector,
   RegressionStatistics,
 } from "../types";
-import { normalizeModelInput, validateFeatureCount, validateTargets } from "./input-validation";
+import { normalizeModelInput, validateFeatureCount } from "./input-validation";
 
 export abstract class BaseRegression {
   protected _coefficients: number[] = [];
@@ -16,6 +16,7 @@ export abstract class BaseRegression {
   protected _fitted = false;
   protected _fitIntercept: boolean;
   protected _nFeatures = 0;
+  private _fit: LinearFit = { coefficients: [], intercept: 0, means: [], level: 0 };
 
   protected _X: DataMatrix = [];
   protected _y: DataVector = [];
@@ -61,25 +62,18 @@ export abstract class BaseRegression {
     }
 
     // The null model the fit is compared with: the mean of y, or zero without an intercept
-    let nullPrediction = 0;
-    if (this._fitIntercept) {
-      let total = 0;
-      let totalWeight = 0;
-      for (let i = 0; i < this._y.length; i++) {
-        total += w(i) * this._y[i]!;
-        totalWeight += w(i);
-      }
-      nullPrediction = total / totalWeight;
-    }
+    const mean = this._fitIntercept ? meanOf(this._y, weights) : { center: 0, offset: 0 };
+    const deviations = this._y.map((yi) => yi - mean.center - mean.offset);
 
-    // RSS and TSS
+    // RSS and TSS, in units of the largest deviation: the square of a very large or very small
+    // one does not fit in a number.
+    const unit =
+      deviations.reduce((max, d, i) => (w(i) > 0 ? Math.max(max, Math.abs(d)) : max), 0) || 1;
     let rss = 0;
     let tss = 0;
     for (let i = 0; i < this._y.length; i++) {
-      const residual = this._y[i]! - this._yHat[i]!;
-      rss += w(i) * residual * residual;
-      const diff = this._y[i]! - nullPrediction;
-      tss += w(i) * diff * diff;
+      rss += w(i) * ((this._y[i]! - this._yHat[i]!) / unit) ** 2;
+      tss += w(i) * (deviations[i]! / unit) ** 2;
     }
     // A target that never leaves the null prediction leaves nothing to explain; what the
     // sums hold then is rounding error.
@@ -90,13 +84,10 @@ export abstract class BaseRegression {
     const adjustedRSquared = constant
       ? 0
       : 1 - ((1 - rSquared) * (n - (this._fitIntercept ? 1 : 0))) / dfResidual;
-    const mse = rss / dfResidual;
-    const residualStandardError = Math.sqrt(mse);
+    const residualStandardError = unit * Math.sqrt(rss / dfResidual);
 
-    // Standard errors: SE = sqrt(diag(MSE * (X^T W X)^{-1})), with (X^T W X)^{-1} = R^{-1} * R^{-T}
-    const Xdesign = this._fitIntercept ? this.addInterceptColumn(this._X) : this._X;
-    const A = Matrix.fromArray(weights ? scaleRows(Xdesign, weights) : Xdesign);
-    const Rinv = this.inverseFactor(A);
+    // Standard errors: SE = sqrt(diag(MSE * (X^T W X)^{-1}))
+    const rows = this.standardErrorRows();
 
     // Extract standard errors, t-stats, p-values, confidence intervals
     const standardErrors: number[] = [];
@@ -110,9 +101,7 @@ export abstract class BaseRegression {
       : [...this._coefficients];
 
     for (let i = 0; i < k; i++) {
-      let norm = Rinv ? 0 : Number.NaN;
-      for (let j = i; Rinv && j < k; j++) norm = Math.hypot(norm, Rinv.get(i, j));
-      const se = residualStandardError * norm;
+      const se = residualStandardError * (rows ? norm2(rows[i]!) : Number.NaN);
       const coeff = allCoeffs[i]!;
       const tStat = coeff / se;
       const pVal = tTestPValue(tStat, dfResidual);
@@ -132,7 +121,7 @@ export abstract class BaseRegression {
     const logWeights = weights
       ? weights.reduce((sum, wi) => (wi > 0 ? sum + Math.log(wi) : sum), 0)
       : 0;
-    const deviance = n * Math.log(rss / n) - logWeights;
+    const deviance = n * (Math.log(rss / n) + 2 * Math.log(unit)) - logWeights;
     const aic = deviance + 2 * k;
     const bic = deviance + Math.log(n) * k;
 
@@ -205,28 +194,27 @@ export abstract class BaseRegression {
   // -------------------------------------------------------------------------
 
   /**
-   * R⁻¹ of the design matrix, or null when its features are collinear. A penalised model fits those
-   * all the same, but its coefficients then have no standard error: they come out as NaN.
+   * Rows whose norm is the standard error of each parameter, for a residual standard error of 1, or
+   * null when the features are collinear. A penalised model fits those all the same, but its
+   * coefficients then have no standard error: they come out as NaN.
    */
-  private inverseFactor(A: Matrix): Matrix | null {
+  private standardErrorRows(): number[][] | null {
     try {
-      return invertUpperTriangular(reduceDesign(A).R);
+      return this.parameterRows();
     } catch {
       return null;
     }
   }
 
+  protected parameterRows(): number[][] {
+    return new LinearDesign(this._X, {
+      fitIntercept: this._fitIntercept,
+      weights: this._sampleWeights,
+    }).parameterRows();
+  }
+
   protected normalizeInput(X: DataInput): DataMatrix {
     return normalizeModelInput(X);
-  }
-
-  protected addInterceptColumn(X: DataMatrix): DataMatrix {
-    return X.map((row) => [1, ...row]);
-  }
-
-  protected validateFitInput(X: DataMatrix, y: DataVector): void {
-    validateTargets(y, X.length);
-    this._nFeatures = X[0]!.length;
   }
 
   protected validatePredictInput(X: DataInput): DataMatrix {
@@ -237,19 +225,29 @@ export abstract class BaseRegression {
   }
 
   protected predictLinearRows(X: DataMatrix): DataVector {
-    return X.map((row) => {
-      let sum = this._intercept;
-      for (let j = 0; j < this._coefficients.length; j++) {
-        sum += row[j]! * this._coefficients[j]!;
-      }
-      return sum;
-    });
+    return predictLinear(this._fit, X);
   }
 
-  protected completeFit(X: DataMatrix, statisticsX: DataMatrix = X): void {
+  /**
+   * Replaces the state of the model, all at once. Only called when nothing can fail any more, so
+   * that a fit that throws leaves the previous one as it was.
+   */
+  protected completeFit(
+    X: DataMatrix,
+    y: DataVector,
+    fit: LinearFit,
+    yHat: DataVector = predictLinear(fit, X),
+    weights?: DataVector,
+  ): void {
+    this._X = X;
+    this._y = y;
+    this._yHat = yHat;
+    this._sampleWeights = weights;
+    this._nFeatures = X[0]!.length;
+    this._fit = fit;
+    this._coefficients = fit.coefficients;
+    this._intercept = fit.intercept;
     this._fitted = true;
-    this._yHat = this.predict(X);
-    this._X = statisticsX;
   }
 
   protected assertFitted(): void {
@@ -257,14 +255,6 @@ export abstract class BaseRegression {
       throw new Error("Model has not been fitted. Call fit() first.");
     }
   }
-}
-
-/** Rows multiplied by the square root of their weight: OLS on them is WLS on the original rows. */
-export function scaleRows(X: DataMatrix, weights: DataVector): DataMatrix {
-  return X.map((row, i) => {
-    const root = Math.sqrt(weights[i]!);
-    return row.map((value) => value * root);
-  });
 }
 
 function padRight(s: string, len: number): string {

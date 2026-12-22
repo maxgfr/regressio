@@ -2,7 +2,7 @@
 /* eslint-disable */
 
 /**
- * Bootstrap OLS: run n_bootstrap resamples via efficient QR solve (no Q formation).
+ * Bootstrap OLS: run n_bootstrap resamples, each solved by Householder QR (no Q formation).
  * Returns flat (n_bootstrap × n_params). NaN rows = singular sample.
  */
 export function bootstrap_ols(x: Float64Array, y: Float64Array, n: number, p: number, fit_intercept: boolean, n_bootstrap: number, seed: number): Float64Array;
@@ -14,10 +14,10 @@ export function cholesky(data: Float64Array, n: number): Float64Array;
 
 /**
  * Lasso / Elastic Net coordinate descent.
- * Input: flat X (n×p row-major), y (n), params.
- * Returns [intercept, coeff_0, …, coeff_{p-1}].
+ * Input: scaled columns of X one after the other (p×n), zero when constant, and centered y (n).
+ * Returns the coefficients of the scaled columns.
  */
-export function coordinate_descent(x: Float64Array, y: Float64Array, alpha: number, l1_ratio: number, max_iter: number, tolerance: number, n: number, p: number, fit_intercept: boolean): Float64Array;
+export function coordinate_descent(columns: Float64Array, y: Float64Array, alpha: number, l1_ratio: number, max_iter: number, tolerance: number, n: number, p: number): Float64Array;
 
 /**
  * Pearson correlation matrix from flat row-major X (n × p). Returns flat p × p.
@@ -48,11 +48,11 @@ export function frobenius_norm(a: Float64Array): number;
 
 /**
  * Full IRLS (Newton-Raphson) for binary logistic regression.
- * x: design matrix (n × k, row-major, INCLUDING intercept column if needed)
- * y: binary labels (0/1), length n
- * Returns: beta coefficients (length k), all NaN when the features are collinear
+ * x: features scaled to unit spread (n × p, row-major, no intercept column), known to determine
+ * the coefficients. y: binary labels (0/1), length n.
+ * Returns the log-odds at x = 0, then the p coefficients.
  */
-export function irls_logistic(x: Float64Array, y: Float64Array, n: number, k: number, max_iter: number, tolerance: number): Float64Array;
+export function irls_logistic(x: Float64Array, y: Float64Array, n: number, p: number, fit_intercept: boolean, max_iter: number, tolerance: number): Float64Array;
 
 /**
  * Manhattan distance matrix.
@@ -92,8 +92,7 @@ export function svd(data: Float64Array, rows: number, cols: number): Float64Arra
 export function vector_dot(a: Float64Array, b: Float64Array): number;
 
 /**
- * VIF of each column of X (n × p), all infinite when the columns are collinear.
- * For the design [1, X] = Q·R, VIF_j is the squared norm of row j of R⁻¹ times that of column j of
- * R without the intercept row. A constant column is part of the intercept: it is left out, and is 1.
+ * VIF of each column of X (n × p), all infinite when the columns are collinear. A constant column is
+ * part of the intercept: it is left out, and is 1.
  */
 export function vif(x: Float64Array, n: number, p: number): Float64Array;

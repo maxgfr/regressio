@@ -1,7 +1,8 @@
+import { LinearDesign, predictLinear } from "../core/design";
+import { meanOf } from "../core/scale";
 import type { DataInput, DataVector, RobustOptions } from "../types";
 import { BaseRegression } from "./base";
-import { LinearRegression } from "./linear-regression";
-import { WeightedRegression } from "./weighted-regression";
+import { validateTargets } from "./input-validation";
 
 export class RobustRegression extends BaseRegression {
   private _method: "huber" | "tukey";
@@ -19,31 +20,27 @@ export class RobustRegression extends BaseRegression {
 
   fit(X: DataInput, y: DataVector): this {
     const Xmat = this.normalizeInput(X);
-    this.validateFitInput(Xmat, y);
-
-    this._X = Xmat;
-    this._y = y;
+    validateTargets(y, Xmat.length);
 
     // Step 1: Initial OLS fit
-    const ols = new LinearRegression({ fitIntercept: this._fitIntercept });
-    ols.fit(Xmat, y);
-    this._coefficients = ols.coefficients;
-    this._intercept = ols.intercept;
+    const fitIntercept = this._fitIntercept;
+    let fit = new LinearDesign(Xmat, { fitIntercept }).fit(y);
+    let yHat = predictLinear(fit, Xmat);
 
     // Scale floor for a fit that is exact on most points, in the units of y
-    const yMax = y.reduce((max, yi) => Math.max(max, Math.abs(yi)), 0);
-    const scaleFloor = 1e-10 * Math.min(1, yMax) || 1e-10;
-    // Coefficients may be tiny (large x, small y): small steps mean convergence only next to them.
-    const tolerance = (previous: number) => this._tolerance * Math.min(1, Math.abs(previous));
+    const center = fitIntercept ? meanOf(y) : { center: 0, offset: 0 };
+    const spread = y.reduce(
+      (max, yi) => Math.max(max, Math.abs(yi - center.center - center.offset)),
+      0,
+    );
+    const scaleFloor = 1e-10 * spread || 1;
 
     // IRLS loop
     for (let iter = 0; iter < this._maxIterations; iter++) {
-      const prevCoeffs = [...this._coefficients];
-      const prevIntercept = this._intercept;
+      const previous = yHat;
 
       // Compute residuals
-      const yHat = this.predictLinearRows(Xmat);
-      const residuals = y.map((yi, i) => yi - yHat[i]!);
+      const residuals = y.map((yi, i) => yi - previous[i]!);
 
       // Estimate scale: MAD (median absolute deviation from median) / 0.6745
       const sortedResiduals = [...residuals].sort((a, b) => a - b);
@@ -63,21 +60,17 @@ export class RobustRegression extends BaseRegression {
       });
 
       // Refit with WLS
-      const wls = new WeightedRegression({ fitIntercept: this._fitIntercept });
-      wls.fit(Xmat, y, weights);
-      this._coefficients = wls.coefficients;
-      this._intercept = wls.intercept;
+      fit = new LinearDesign(Xmat, { fitIntercept, weights }).fit(y);
+      yHat = predictLinear(fit, Xmat);
 
-      // Check convergence
-      const converged =
-        Math.abs(this._intercept - prevIntercept) <= tolerance(prevIntercept) &&
-        this._coefficients.every(
-          (coefficient, j) => Math.abs(coefficient - prevCoeffs[j]!) <= tolerance(prevCoeffs[j]!),
-        );
-      if (converged) break;
+      // Converged once no prediction moves by more than a share of the noise: unlike a step of the
+      // coefficients, that depends neither on the units nor on the origin of X and y.
+      if (yHat.every((value, i) => Math.abs(value - previous[i]!) <= this._tolerance * scale)) {
+        break;
+      }
     }
 
-    this.completeFit(Xmat);
+    this.completeFit(Xmat, y, fit, yHat);
     return this;
   }
 

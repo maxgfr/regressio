@@ -12,6 +12,7 @@ import {
   vif,
 } from "../../src";
 import { eigenvalues } from "../../src/core/decompositions";
+import { invariance } from "./invariance-cases";
 
 // Run in its own process by engine-parity.test.ts. The WASM engine loads asynchronously: what runs
 // while this module is evaluated is the TypeScript fallback, what runs after the wait is WASM.
@@ -113,6 +114,7 @@ function nearVif(X: number[][]): number {
 }
 
 const compute = () => ({
+  invariance: invariance(),
   rank: rank(),
   conditionNumber: conditionNumber([
     [2, 1],

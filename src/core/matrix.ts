@@ -8,6 +8,7 @@ import {
   engineSubtract,
   engineTranspose,
 } from "./engine";
+import { norm2 } from "./scale";
 
 /**
  * Matrix class backed by a flat Float64Array in row-major order.
@@ -215,11 +216,7 @@ export class Matrix {
   norm(): number {
     const w = engineNorm(this.data);
     if (w !== null) return w;
-    let sum = 0;
-    for (let i = 0; i < this.data.length; i++) {
-      sum += this.data[i]! * this.data[i]!;
-    }
-    return Math.sqrt(sum);
+    return norm2(this.data);
   }
 
   /** Trace: sum of diagonal elements (square matrices only). */

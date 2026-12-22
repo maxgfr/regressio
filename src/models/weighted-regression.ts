@@ -1,7 +1,7 @@
-import { leastSquares } from "../core/decompositions";
-import { Matrix } from "../core/matrix";
+import { LinearDesign } from "../core/design";
 import type { DataInput, DataVector, WeightedOptions } from "../types";
-import { BaseRegression, scaleRows } from "./base";
+import { BaseRegression } from "./base";
+import { validateTargets } from "./input-validation";
 
 export class WeightedRegression extends BaseRegression {
   private _weights: DataVector | undefined;
@@ -13,7 +13,7 @@ export class WeightedRegression extends BaseRegression {
 
   fit(X: DataInput, y: DataVector, weights?: DataVector): this {
     const Xmat = this.normalizeInput(X);
-    this.validateFitInput(Xmat, y);
+    validateTargets(y, Xmat.length);
 
     const w = weights ?? this._weights;
     if (!w) throw new Error("Weights must be provided either in constructor or fit()");
@@ -25,23 +25,8 @@ export class WeightedRegression extends BaseRegression {
       throw new Error("Weights must be finite and not negative");
     }
 
-    this._X = Xmat;
-    this._y = y;
-    this._sampleWeights = [...w];
-
-    // Transform: multiply each row of X and corresponding y by sqrt(w)
-    const Xdesign = this._fitIntercept ? this.addInterceptColumn(Xmat) : Xmat;
-    const yWeighted = y.map((yi, i) => yi * Math.sqrt(w[i]!));
-    const betaArray = leastSquares(Matrix.fromArray(scaleRows(Xdesign, w)), yWeighted);
-    if (this._fitIntercept) {
-      this._intercept = betaArray[0]!;
-      this._coefficients = betaArray.slice(1);
-    } else {
-      this._intercept = 0;
-      this._coefficients = betaArray;
-    }
-
-    this.completeFit(Xmat);
+    const design = new LinearDesign(Xmat, { fitIntercept: this._fitIntercept, weights: w });
+    this.completeFit(Xmat, y, design.fit(y), undefined, [...w]);
     return this;
   }
 

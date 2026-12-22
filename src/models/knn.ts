@@ -1,4 +1,5 @@
 import { engineEuclideanDistances, engineManhattanDistances } from "../core/engine";
+import { norm2 } from "../core/scale";
 import type { DataInput, DataMatrix, DataVector } from "../types";
 import {
   normalizeModelInput,
@@ -134,15 +135,9 @@ export class KNearestNeighbors {
   }
 
   private computeDistance(a: number[], b: number[]): number {
-    let sum = 0;
-    for (let i = 0; i < a.length; i++) {
-      const diff = a[i]! - b[i]!;
-      if (this._distance === "manhattan") {
-        sum += Math.abs(diff);
-      } else {
-        sum += diff * diff;
-      }
-    }
-    return this._distance === "manhattan" ? sum : Math.sqrt(sum);
+    const difference = a.map((value, i) => value - b[i]!);
+    return this._distance === "manhattan"
+      ? difference.reduce((sum, d) => sum + Math.abs(d), 0)
+      : norm2(difference);
   }
 }

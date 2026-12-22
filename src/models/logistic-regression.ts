@@ -1,6 +1,6 @@
-import { leastSquares } from "../core/decompositions";
+import { LinearDesign, type LinearFit, linearFit, predictLinear } from "../core/design";
 import { engineIRLSLogistic } from "../core/engine";
-import { Matrix } from "../core/matrix";
+import { scaleColumns } from "../core/scale";
 import type {
   ClassificationStatistics,
   DataInput,
@@ -10,11 +10,8 @@ import type {
 } from "../types";
 import { normalizeModelInput, validateFeatureCount, validateTargets } from "./input-validation";
 
-const COLLINEAR = "Matrix is singular or near-singular (constant or collinear features)";
-
 export class LogisticRegression {
-  private _coefficients: number[] = [];
-  private _intercept = 0;
+  private _fit: LinearFit = { coefficients: [], intercept: 0, means: [], level: 0 };
   private _fitted = false;
   private _fitIntercept: boolean;
   private _maxIterations: number;
@@ -31,12 +28,12 @@ export class LogisticRegression {
 
   get coefficients(): number[] {
     if (!this._fitted) throw new Error("Model has not been fitted. Call fit() first.");
-    return this._coefficients;
+    return this._fit.coefficients;
   }
 
   get intercept(): number {
     if (!this._fitted) throw new Error("Model has not been fitted. Call fit() first.");
-    return this._intercept;
+    return this._fit.intercept;
   }
 
   private sigmoid(z: number): number {
@@ -48,7 +45,6 @@ export class LogisticRegression {
   fit(X: DataInput, y: DataVector): this {
     const Xmat = normalizeModelInput(X);
     validateTargets(y, Xmat.length);
-    this._nFeatures = Xmat[0]!.length;
 
     // Validate y is binary
     for (const yi of y) {
@@ -57,103 +53,71 @@ export class LogisticRegression {
       }
     }
 
-    this._y = y;
+    // Throws when the features do not determine the coefficients
+    new LinearDesign(Xmat, { fitIntercept: this._fitIntercept });
 
+    // Scaled to unit spread, a step of the coefficients means the same whatever the units of X:
+    // it is a change of the log-odds, which is what the tolerance is for.
+    const { columns, means, scales } = scaleColumns(Xmat, this._fitIntercept);
     const n = Xmat.length;
-    const Xdesign = this._fitIntercept ? this.addInterceptColumn(Xmat) : Xmat;
-    const k = Xdesign[0]!.length;
+    const p = columns.length;
+    const flat = new Float64Array(n * p);
+    for (let i = 0; i < n; i++) for (let j = 0; j < p; j++) flat[i * p + j] = columns[j]![i]!;
+    const beta =
+      engineIRLSLogistic(
+        flat,
+        new Float64Array(y),
+        n,
+        p,
+        this._fitIntercept,
+        this._maxIterations,
+        this._tolerance,
+      ) ??
+      this.irls(
+        Xmat.map((_, i) => Array.from(flat.subarray(i * p, (i + 1) * p))),
+        y,
+      );
 
-    // WASM fast path — full IRLS in Rust
-    const xFlat = new Float64Array(n * k);
-    for (let i = 0; i < n; i++) for (let j = 0; j < k; j++) xFlat[i * k + j] = Xdesign[i]![j]!;
-    const wasmBeta = engineIRLSLogistic(
-      xFlat,
-      new Float64Array(y),
-      n,
-      k,
-      this._maxIterations,
-      this._tolerance,
-    );
-    if (wasmBeta) {
-      if (wasmBeta.some(Number.isNaN)) throw new Error(COLLINEAR);
-      const betaArray = Array.from(wasmBeta);
-      if (this._fitIntercept) {
-        this._intercept = betaArray[0]!;
-        this._coefficients = betaArray.slice(1);
-      } else {
-        this._intercept = 0;
-        this._coefficients = betaArray;
-      }
-      this._fitted = true;
-      this._probabilities = this.predictProbability(Xmat);
-      return this;
-    }
+    const coefficients = scales.map((scale, j) => beta[j + 1]! / scale);
+    this._fit = linearFit(coefficients, means, beta[0]!);
+    this._nFeatures = p;
+    this._y = y;
+    this._fitted = true;
+    this._probabilities = this.predictProbability(Xmat);
+    return this;
+  }
 
-    // TypeScript fallback — IRLS (Newton-Raphson)
-    const beta = new Float64Array(k);
+  /** TypeScript fallback: IRLS (Newton-Raphson). Returns the log-odds at x = 0, then the slopes. */
+  private irls(X: DataMatrix, y: DataVector): number[] {
+    let beta = new Array<number>(X[0]!.length + 1).fill(0);
 
     for (let iter = 0; iter < this._maxIterations; iter++) {
-      const eta = new Float64Array(n);
-      const p = new Float64Array(n);
-      for (let i = 0; i < n; i++) {
-        let sum = 0;
-        for (let j = 0; j < k; j++) {
-          sum += Xdesign[i]![j]! * beta[j]!;
-        }
-        eta[i] = sum;
-        p[i] = this.sigmoid(sum);
-      }
-
-      const sqrtW = new Float64Array(n);
-      const z = new Float64Array(n);
-      for (let i = 0; i < n; i++) {
-        const pi = Math.max(1e-15, Math.min(1 - 1e-15, p[i]!));
+      const weights: number[] = [];
+      const z = X.map((row, i) => {
+        const eta = row.reduce((sum, value, j) => sum + value * beta[j + 1]!, beta[0]!);
+        const pi = Math.max(1e-15, Math.min(1 - 1e-15, this.sigmoid(eta)));
         const wi = pi * (1 - pi);
-        sqrtW[i] = Math.sqrt(Math.max(wi, 1e-10));
-        z[i] = eta[i]! + (y[i]! - pi) / wi;
-      }
+        weights.push(Math.max(wi, 1e-10));
+        return eta + (y[i]! - pi) / wi;
+      });
 
-      const XW = Matrix.zeros(n, k);
-      const zW = new Float64Array(n);
-      for (let i = 0; i < n; i++) {
-        for (let j = 0; j < k; j++) {
-          XW.set(i, j, Xdesign[i]![j]! * sqrtW[i]!);
-        }
-        zW[i] = z[i]! * sqrtW[i]!;
-      }
-
-      let betaNew: number[];
+      let next: number[];
       try {
-        betaNew = leastSquares(XW, zW);
+        const fit = new LinearDesign(X, { fitIntercept: this._fitIntercept, weights }).fit(z);
+        next = [fit.intercept, ...fit.coefficients];
       } catch {
-        // The first weights are uniform, so the features themselves are collinear. Later on it is
-        // the classes that are separated: the weights vanish and the last estimate stands.
-        if (iter === 0) throw new Error(COLLINEAR);
+        // The features themselves are not collinear: it is the classes that are separated. The
+        // weights vanish and the last estimate stands.
         break;
       }
 
-      let maxChange = 0;
-      for (let j = 0; j < k; j++) {
-        maxChange = Math.max(maxChange, Math.abs(betaNew[j]! - beta[j]!));
-        beta[j] = betaNew[j]!;
-      }
+      const maxChange = next.reduce((max, b, j) => Math.max(max, Math.abs(b - beta[j]!)), 0);
+      beta = next;
 
       if (maxChange < this._tolerance) break;
     }
 
-    const betaArray = Array.from(beta);
-    if (this._fitIntercept) {
-      this._intercept = betaArray[0]!;
-      this._coefficients = betaArray.slice(1);
-    } else {
-      this._intercept = 0;
-      this._coefficients = betaArray;
-    }
-
-    // Store probabilities
-    this._fitted = true;
-    this._probabilities = this.predictProbability(Xmat);
-    return this;
+    return beta;
   }
 
   predict(X: DataInput): DataVector {
@@ -164,13 +128,7 @@ export class LogisticRegression {
     if (!this._fitted) throw new Error("Model has not been fitted. Call fit() first.");
     const Xmat = normalizeModelInput(X);
     validateFeatureCount(Xmat, this._nFeatures);
-    return Xmat.map((row) => {
-      let sum = this._intercept;
-      for (let j = 0; j < this._coefficients.length; j++) {
-        sum += row[j]! * this._coefficients[j]!;
-      }
-      return this.sigmoid(sum);
-    });
+    return predictLinear(this._fit, Xmat).map((z) => this.sigmoid(z));
   }
 
   statistics(): ClassificationStatistics {
@@ -210,7 +168,7 @@ export class LogisticRegression {
     const nullLogLik = n * (pBar * Math.log(pBar) + (1 - pBar) * Math.log(1 - pBar));
 
     const pseudoRSquared = 1 - logLik / nullLogLik;
-    const k = this._coefficients.length + (this._fitIntercept ? 1 : 0);
+    const k = this._fit.coefficients.length + (this._fitIntercept ? 1 : 0);
     const aic = -2 * logLik + 2 * k;
     const bic = -2 * logLik + Math.log(n) * k;
 
@@ -230,9 +188,5 @@ export class LogisticRegression {
       aic,
       bic,
     };
-  }
-
-  private addInterceptColumn(X: DataMatrix): DataMatrix {
-    return X.map((row) => [1, ...row]);
   }
 }

@@ -1,8 +1,9 @@
+import { linearFit } from "../core/design";
 import { engineCoordinateDescent } from "../core/engine";
-import { isConstantColumn } from "../preprocessing/scaling";
-import type { DataInput, DataMatrix, DataVector, LassoOptions } from "../types";
+import { meanOf, norm2, scaleColumns } from "../core/scale";
+import type { DataInput, DataVector, LassoOptions } from "../types";
 import { BaseRegression } from "./base";
-import { validatePenalty } from "./input-validation";
+import { validatePenalty, validateTargets } from "./input-validation";
 
 export class LassoRegression extends BaseRegression {
   protected _alpha: number;
@@ -19,65 +20,60 @@ export class LassoRegression extends BaseRegression {
 
   fit(X: DataInput, y: DataVector): this {
     const Xmat = this.normalizeInput(X);
-    this.validateFitInput(Xmat, y);
-
-    this._X = Xmat;
-    this._y = y;
+    validateTargets(y, Xmat.length);
 
     const n = Xmat.length;
-    const p = Xmat[0]!.length;
+    const { columns, means, scales } = scaleColumns(Xmat, this._fitIntercept);
+    const p = columns.length;
+    const yMean = this._fitIntercept ? meanOf(y) : { center: 0, offset: 0 };
+    const residual = Float64Array.from(y, (yi) => yi - yMean.center - yMean.offset);
+    // The coefficients are in units of y: on a target of 1e-6, 1e-4 would stop the first sweep.
+    const tolerance = this._tolerance * Math.min(1, norm2(residual) / Math.sqrt(n));
 
     // WASM fast path — full coordinate descent in Rust
-    const xFlat = new Float64Array(n * p);
-    for (let i = 0; i < n; i++) for (let j = 0; j < p; j++) xFlat[i * p + j] = Xmat[i]![j]!;
+    const flat = new Float64Array(n * p);
+    columns.forEach((column, j) => {
+      flat.set(column, j * n);
+    });
+    const beta =
+      engineCoordinateDescent(
+        flat,
+        residual,
+        this._alpha,
+        this.getL1Ratio(),
+        this._maxIterations,
+        tolerance,
+        n,
+        p,
+      ) ?? this.coordinateDescent(columns, residual, tolerance);
 
-    const wasmResult = engineCoordinateDescent(
-      xFlat,
-      new Float64Array(y),
-      this._alpha,
-      this.getL1Ratio(),
-      this._maxIterations,
-      this._tolerance,
-      n,
-      p,
-      this._fitIntercept,
-    );
-    if (wasmResult) {
-      this._intercept = wasmResult[0]!;
-      this._coefficients = Array.from(wasmResult.slice(1));
-      this.completeFit(Xmat);
-      return this;
-    }
+    const coefficients = scales.map((scale, j) => (scale > 0 ? beta[j]! / scale : 0));
+    this.completeFit(Xmat, y, linearFit(coefficients, means, yMean.center + yMean.offset));
+    return this;
+  }
 
-    // TypeScript fallback
-    const { Xstd, xMeans, xStds, yMean } = this.standardize(Xmat, y);
-    const yCentered = y.map((yi) => yi - yMean);
-
+  /** TypeScript fallback. Overwrites `residual`, which starts as the centered target. */
+  private coordinateDescent(
+    columns: Float64Array[],
+    residual: Float64Array,
+    tolerance: number,
+  ): Float64Array {
+    const n = residual.length;
+    const p = columns.length;
     const beta = new Float64Array(p);
-    const residual = new Float64Array(yCentered);
-    // The coefficients are in units of y: on a target of 1e-6, 1e-4 would stop the first sweep.
-    const yScale = Math.sqrt(yCentered.reduce((sum, yi) => sum + yi * yi, 0) / n);
-    const tolerance = this._tolerance * Math.min(1, yScale);
-
-    const colNormsSq = new Float64Array(p);
-    for (let j = 0; j < p; j++) {
-      let sum = 0;
-      for (let i = 0; i < n; i++) {
-        sum += Xstd[i]![j]! * Xstd[i]![j]!;
-      }
-      colNormsSq[j] = sum;
-    }
+    const colNormsSq = columns.map((column) => column.reduce((sum, value) => sum + value ** 2, 0));
 
     for (let iter = 0; iter < this._maxIterations; iter++) {
       let maxChange = 0;
 
       for (let j = 0; j < p; j++) {
-        if (xStds[j] === 0) continue;
+        if (colNormsSq[j] === 0) continue;
+        const column = columns[j]!;
         const oldBeta = beta[j]!;
 
         let rho = 0;
         for (let i = 0; i < n; i++) {
-          rho += Xstd[i]![j]! * (residual[i]! + oldBeta * Xstd[i]![j]!);
+          rho += column[i]! * (residual[i]! + oldBeta * column[i]!);
         }
 
         beta[j] = this.coordinateUpdate(rho, colNormsSq[j]!, n, j);
@@ -85,7 +81,7 @@ export class LassoRegression extends BaseRegression {
         const change = beta[j]! - oldBeta;
         if (change !== 0) {
           for (let i = 0; i < n; i++) {
-            residual[i] -= change * Xstd[i]![j]!;
+            residual[i] -= change * column[i]!;
           }
         }
 
@@ -95,16 +91,7 @@ export class LassoRegression extends BaseRegression {
       if (maxChange <= tolerance) break;
     }
 
-    this._coefficients = Array.from(beta).map((bj, j) => {
-      const std = xStds[j]!;
-      return std > 0 ? bj / std : 0;
-    });
-    this._intercept = this._fitIntercept
-      ? yMean - this._coefficients.reduce((sum, bj, j) => sum + bj * xMeans[j]!, 0)
-      : 0;
-
-    this.completeFit(Xmat);
-    return this;
+    return beta;
   }
 
   protected getL1Ratio(): number {
@@ -123,50 +110,5 @@ export class LassoRegression extends BaseRegression {
     if (rho < -lambda) return rho + lambda;
     if (rho > lambda) return rho - lambda;
     return 0;
-  }
-
-  /**
-   * Columns scaled to unit spread around their mean; around zero without an intercept, since
-   * nothing in the model could then absorb the shift.
-   */
-  protected standardize(
-    X: DataMatrix,
-    y: DataVector,
-  ): { Xstd: DataMatrix; xMeans: number[]; xStds: number[]; yMean: number } {
-    const n = X.length;
-    const p = X[0]!.length;
-    const xMeans: number[] = [];
-    const xStds: number[] = [];
-
-    // Compute means
-    for (let j = 0; j < p; j++) {
-      let sum = 0;
-      for (let i = 0; i < n; i++) sum += X[i]![j]!;
-      xMeans.push(this._fitIntercept ? sum / n : 0);
-    }
-
-    // Compute stds
-    for (let j = 0; j < p; j++) {
-      let sum = 0;
-      for (let i = 0; i < n; i++) {
-        const diff = X[i]![j]! - xMeans[j]!;
-        sum += diff * diff;
-      }
-      xStds.push(this._fitIntercept && isConstantColumn(X, j) ? 0 : Math.sqrt(sum / n));
-    }
-
-    // Standardize
-    const Xstd: DataMatrix = X.map((row) =>
-      row.map((val, j) => {
-        const std = xStds[j]!;
-        return std > 0 ? (val - xMeans[j]!) / std : 0;
-      }),
-    );
-
-    let yMean = 0;
-    for (let i = 0; i < n; i++) yMean += y[i]!;
-    yMean = this._fitIntercept ? yMean / n : 0;
-
-    return { Xstd, xMeans, xStds, yMean };
   }
 }
