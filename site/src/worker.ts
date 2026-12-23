@@ -37,6 +37,7 @@ import {
   unstandardize,
   vif,
   WeightedRegression,
+  wasmReady,
 } from "../../dist/index.js";
 import { API_FAMILIES } from "./coverage";
 import type { ApiCheck, PlotPoint, SuiteResult, WorkerResponse } from "./types";
@@ -59,14 +60,6 @@ function close(actual: number, expected: number, tolerance = 1e-6): void {
     Math.abs(actual - expected) <= tolerance,
     `${actual} is not within ${tolerance} of ${expected}`,
   );
-}
-
-async function waitForWasm(): Promise<boolean> {
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    if (isWasmActive()) return true;
-    await new Promise((resolve) => setTimeout(resolve, 40));
-  }
-  return isWasmActive();
 }
 
 function createDataset(): { X: number[][]; y: number[]; yPoly: number[]; weights: number[] } {
@@ -408,6 +401,11 @@ async function runSuite(): Promise<SuiteResult> {
     close(value[1]![0]!, 5);
     return value[1]![0]!;
   });
+  await run("wasmReady", async () => {
+    const ready = await wasmReady();
+    assert(ready === isWasmActive(), "wasmReady() and isWasmActive() disagree");
+    return ready ? "active" : "fallback";
+  });
   const wasmCheckStarted = performance.now();
   checks.push({
     name: "isWasmActive",
@@ -470,7 +468,7 @@ scope.addEventListener("message", async (event: MessageEvent<{ type: "run" }>) =
       total: EXPORT_NAMES.length,
       name: "initializing WASM",
     } satisfies WorkerResponse);
-    await waitForWasm();
+    await wasmReady();
     const result = await runSuite();
     scope.postMessage({ type: "complete", result } satisfies WorkerResponse);
   } catch (cause) {

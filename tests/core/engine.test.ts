@@ -19,6 +19,7 @@ import {
   engineSVD,
   engineTranspose,
   isWasmActive,
+  wasmReady,
 } from "../../src/core/engine";
 
 /**
@@ -30,6 +31,13 @@ import {
 describe("isWasmActive", () => {
   test("returns a boolean", () => {
     expect(typeof isWasmActive()).toBe("boolean");
+  });
+});
+
+describe("wasmReady", () => {
+  test("waits for the engine, then agrees with isWasmActive", async () => {
+    expect(await wasmReady()).toBe(true);
+    expect(isWasmActive()).toBe(true);
   });
 });
 

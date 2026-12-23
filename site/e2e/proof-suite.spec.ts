@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 
 test("runs every exported API in a real browser", async ({ page }) => {
   await page.goto("./");
-  await expect(page.locator("#api-count")).toHaveText("36 / 36 APIs", { timeout: 30_000 });
+  await expect(page.locator("#api-count")).toHaveText("37 / 37 APIs", { timeout: 30_000 });
   await expect(page.locator("#failed-count")).toHaveText("0 failed");
   await expect(page.locator("#engine-status")).toHaveText("WASM active");
   await expect(page.locator(".trace--ols")).toHaveAttribute("d", /M/);
@@ -20,7 +20,7 @@ test("runs every exported API in a real browser", async ({ page }) => {
 
 test("has no automatically detectable WCAG violations", async ({ page }) => {
   await page.goto("./");
-  await expect(page.locator("#api-count")).toHaveText("36 / 36 APIs", { timeout: 30_000 });
+  await expect(page.locator("#api-count")).toHaveText("37 / 37 APIs", { timeout: 30_000 });
   const results = await new AxeBuilder({ page }).analyze();
   expect(results.violations).toEqual([]);
 });
@@ -42,9 +42,19 @@ test("keeps every scenario working when WASM is unavailable", async ({ page }) =
     failedChecks.push(...(await page.locator("#all-checks tr:has(.status--fail)").allTextContents()));
   }
   expect(failedChecks).toEqual([]);
-  await expect(page.locator("#api-count")).toHaveText("36 / 36 APIs");
+  await expect(page.locator("#api-count")).toHaveText("37 / 37 APIs");
   await expect(page.locator("#failed-count")).toHaveText("0 failed");
   await expect(page.locator("#engine-status")).toHaveText("TypeScript fallback");
+});
+
+test("waits for a slow WASM download instead of announcing the fallback", async ({ page }) => {
+  await page.route(/\.wasm(?:\?|$)/, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 3_000));
+    await route.continue();
+  });
+  await page.goto("./");
+  await expect(page.locator("#api-count")).toHaveText("37 / 37 APIs", { timeout: 30_000 });
+  await expect(page.locator("#engine-status")).toHaveText("WASM active");
 });
 
 test("opens an API family from its shareable URL", async ({ page }) => {
@@ -55,7 +65,7 @@ test("opens an API family from its shareable URL", async ({ page }) => {
 
 test("replays the proof animation and keeps family selection visible", async ({ page }) => {
   await page.goto("./");
-  await expect(page.locator("#api-count")).toHaveText("36 / 36 APIs", { timeout: 30_000 });
+  await expect(page.locator("#api-count")).toHaveText("37 / 37 APIs", { timeout: 30_000 });
 
   await page.getByRole("button", { name: "Run suite" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-suite", "running");

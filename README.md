@@ -2,7 +2,7 @@
 
 Zero-dependency TypeScript regression, classification & statistics library with full statistical outputs, diagnostics, and preprocessing. Ships with an optional Rust/WASM engine for the iterative and resampling methods.
 
-[Open the live browser proof suite](https://regressio.maxgfr.fr/) to run all 36 public exports against synthetic datasets, inspect fitted traces and diagnostics, and confirm the WebAssembly engine is active.
+[Open the live browser proof suite](https://regressio.maxgfr.fr/) to run all 37 public exports against synthetic datasets, inspect fitted traces and diagnostics, and confirm the WebAssembly engine is active.
 
 ## Install
 
@@ -325,9 +325,12 @@ regressio ships with a pre-compiled Rust/WASM engine that activates automaticall
 If WASM is unavailable (e.g. unsupported runtime), all operations fall back silently to pure TypeScript. The binary loads in the background: calls made before it is ready run in TypeScript, with the same results.
 
 ```typescript
-import { isWasmActive, LassoRegression } from 'regressio';
+import { isWasmActive, LassoRegression, wasmReady } from 'regressio';
 
 console.log(isWasmActive()); // false right after the import, true once WASM has loaded
+
+// Optional: wait for the engine. True once it is active, false if it could not load; never rejects
+const active = await wasmReady();
 
 // Nothing to change in the code: the same call runs in Rust once the engine is active
 const model = new LassoRegression({ alpha: 0.1 });

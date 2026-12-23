@@ -35,6 +35,7 @@ export const API_FAMILIES = {
   imputeMean: "Preprocessing",
   imputeMedian: "Preprocessing",
   isWasmActive: "Runtime",
+  wasmReady: "Runtime",
 } as const;
 
 export const METHOD_COVERAGE = {

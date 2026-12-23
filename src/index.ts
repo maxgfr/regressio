@@ -1,6 +1,6 @@
 // Models
 
-export { isWasmActive } from "./core/engine";
+export { isWasmActive, wasmReady } from "./core/engine";
 // Core (for advanced users)
 export { Matrix } from "./core/matrix";
 export { conditionNumber, correlationMatrix, vif } from "./diagnostics/multicollinearity";

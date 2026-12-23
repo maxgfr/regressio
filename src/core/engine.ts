@@ -89,7 +89,7 @@ interface ComputeEngine {
 let currentEngine: ComputeEngine = { name: "typescript" };
 
 // Auto-init: silently try to load WASM at module load time.
-import("#wasm-engine")
+const loading: Promise<void> = import("#wasm-engine")
   .then(async (mod: { initWasm: () => Promise<void> }) => {
     await mod.initWasm();
     if (currentEngine.name === "typescript") {
@@ -103,6 +103,16 @@ import("#wasm-engine")
 /** Check if the WASM engine is active. */
 export function isWasmActive(): boolean {
   return currentEngine.name === "wasm" && currentEngine.wasm != null;
+}
+
+/**
+ * Wait until the WASM engine has loaded or has failed to load, however long that takes.
+ * Resolves to true when the engine is active, to false when the calls stay on TypeScript.
+ * Never rejects.
+ */
+export async function wasmReady(): Promise<boolean> {
+  await loading;
+  return isWasmActive();
 }
 
 // ===========================================================================

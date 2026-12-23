@@ -4,7 +4,7 @@ regressio is a zero-dependency TypeScript regression & statistics library with a
 
 - 11 models: 7 regression (OLS, Polynomial, Ridge, Lasso, ElasticNet, WLS, Robust), 3 classification (Logistic, Multiclass, KNN), 1 neural network
 - WASM auto-loads at import time — no `useWasmEngine()` call needed
-- `isWasmActive()` is the only engine export; all `use*` functions were removed
+- `isWasmActive()` and `wasmReady()` (waits for the load to succeed or fail) are the only engine exports; all `use*` functions were removed
 - Rust source is in `rust/src/lib.rs`, compiled via `bun run build:wasm` (needs Rust + wasm32-unknown-unknown target)
 - `wasm-pack` is an npm devDependency, no system install needed
 - `bunup` resolves `#wasm-engine` at build time and embeds the WASM binary in `dist/`

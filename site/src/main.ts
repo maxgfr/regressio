@@ -1,8 +1,11 @@
+import { API_FAMILIES } from "./coverage";
 import "./styles.css";
 import type { PlotPoint, SuiteResult, WorkerResponse } from "./types";
 
 const app = document.querySelector<HTMLDivElement>("#app");
 if (!app) throw new Error("App root was not found");
+
+const apiCount = Object.keys(API_FAMILIES).length;
 
 const families = [
   "Regression",
@@ -87,7 +90,7 @@ app.innerHTML = `
         <h2 class="r-proof-title" id="proof-title">Proof status</h2>
         <div class="r-proof-count proof-block proof-block--count">
           <span class="proof-label">Export coverage</span>
-          <strong id="api-count">— / 36 APIs</strong>
+          <strong id="api-count">— / ${apiCount} APIs</strong>
         </div>
         <div class="r-proof-engine proof-block proof-block--engine">
           <span class="proof-label">Runtime engine</span>
@@ -357,7 +360,7 @@ function runSuite(): void {
   document.documentElement.dataset.suite = "running";
   runStartedAt = performance.now();
   button.querySelector("span")?.setAttribute("aria-hidden", "true");
-  query<HTMLElement>("#api-count").textContent = "0 / 36 APIs";
+  query<HTMLElement>("#api-count").textContent = `0 / ${apiCount} APIs`;
   query<HTMLElement>("#failed-count").textContent = "running";
   worker.postMessage({ type: "run" });
 }
