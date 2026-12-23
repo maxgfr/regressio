@@ -15,7 +15,7 @@ regressio is a zero-dependency TypeScript regression & statistics library with a
 
 Default to using Bun instead of Node.js.
 
-- Use `bun run test` to run the 486 tests across 33 files
+- Use `bun run test` to run the tests
 - Use `bun run build:wasm` to recompile Rust to WASM
 - Use `bun run build` (= `bun run build:ts`) to build the TS library via bunup
 - Use `bun run check` to lint + test
