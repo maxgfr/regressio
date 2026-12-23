@@ -45,6 +45,19 @@ describe("RobustRegression", () => {
     expect(robust.coefficients[0]).toBeCloseTo(3, 0);
   });
 
+  test("Tukey ignores an outlier that shifts the first line away from every point", () => {
+    const X = [1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const noise = [0.01, -0.02, 0.015, -0.01, 0, 0.02, -0.015, 0.01, -0.01];
+    const y = X.map((x, i) => 2 * x + 1 + noise[i]!);
+    y[4] = 1000;
+
+    const robust = new RobustRegression({ method: "tukey" });
+    robust.fit(X, y);
+
+    expect(robust.coefficients[0]).toBeCloseTo(2, 1);
+    expect(robust.intercept).toBeCloseTo(1, 1);
+  });
+
   test("prediction works", () => {
     const X = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     const y = X.map((x) => 2 * x);

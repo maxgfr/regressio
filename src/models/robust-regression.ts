@@ -42,14 +42,11 @@ export class RobustRegression extends BaseRegression {
       // Compute residuals
       const residuals = y.map((yi, i) => yi - previous[i]!);
 
-      // Estimate scale: MAD (median absolute deviation from median) / 0.6745
-      const sortedResiduals = [...residuals].sort((a, b) => a - b);
-      const residualMedian = median(sortedResiduals);
-      const absDeviations = residuals
-        .map((r) => Math.abs(r - residualMedian))
-        .sort((a, b) => a - b);
-      const mad = median(absDeviations);
-      const scale = Math.max(mad / 0.6745, scaleFloor);
+      // Estimate scale: median absolute residual / 0.6745. The weights measure residuals from
+      // zero, so the scale does too: around their median, it vanishes when an outlier shifts
+      // the line away from every good point, and Tukey then rejects them all.
+      const absResiduals = residuals.map(Math.abs).sort((a, b) => a - b);
+      const scale = Math.max(median(absResiduals) / 0.6745, scaleFloor);
 
       // Compute weights
       const weights = residuals.map((r) => {
