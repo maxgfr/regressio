@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://regressio.maxgfr.fr/sitemap.xml

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Regression analysis in JavaScript and TypeScript</title>
+<meta name="description" content="What the regressio library computes, how its results are checked against NIST datasets, how it behaves on difficult data, and what its test page shows you.">
+<link rel="canonical" href="https://regressio.maxgfr.fr/about/">
+<link rel="alternate" hreflang="en" href="https://regressio.maxgfr.fr/about/">
+<link rel="alternate" hreflang="fr" href="https://regressio.maxgfr.fr/about/fr/">
+<link rel="alternate" hreflang="x-default" href="https://regressio.maxgfr.fr/about/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="regressio">
+<meta property="og:title" content="Regression analysis in JavaScript and TypeScript">
+<meta property="og:description" content="What the regressio library computes, how its results are checked against NIST datasets, how it behaves on difficult data, and what its test page shows you.">
+<meta property="og:url" content="https://regressio.maxgfr.fr/about/">
+<meta property="og:image" content="https://regressio.maxgfr.fr/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"regressio","url":"https://regressio.maxgfr.fr/","description":"What the regressio library computes, how its results are checked against NIST datasets, how it behaves on difficult data, and what its test page shows you.","image":"https://regressio.maxgfr.fr/og.png","applicationCategory":"DeveloperApplication","operatingSystem":"Any","inLanguage":["en"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"sameAs":"https://github.com/maxgfr/regressio","author":{"@type":"Person","name":"Maxime Golfier","url":"https://maxgfr.fr/"}}</script>
+<link rel="icon" href="../regressio-mark.svg">
+<style>
+:root{color-scheme:light dark;--accent:#1028bd;--bg:#fff;--fg:#17181c;--soft:#5a5d66;--line:#e3e4e8}
+@media (prefers-color-scheme:dark){:root{--accent:color-mix(in oklab,#1028bd 45%,#fff);--bg:#121317;--fg:#eceded;--soft:#a5a8b1;--line:#2b2d34}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:1.0625rem/1.6 system-ui,sans-serif}
+main,header,footer{max-width:42rem;margin:0 auto;padding:0 1.25rem}header{display:flex;align-items:center;gap:.75rem;padding-top:2rem}
+header img{width:2.5rem;height:2.5rem;border-radius:.5rem}header a.name{color:inherit;font-weight:600;text-decoration:none}header a.lang{margin-left:auto}
+h1{font-size:clamp(1.75rem,1.3rem + 2vw,2.5rem);line-height:1.15;letter-spacing:-.02em;margin:2.5rem 0 1rem;text-wrap:balance}
+h2{font-size:1.25rem;line-height:1.3;margin:2.5rem 0 .5rem}h3{font-size:1.0625rem;margin:1.25rem 0 .25rem}p{margin:.5rem 0;text-wrap:pretty}ul{padding-left:1.25rem}li{margin:.25rem 0}
+a{color:var(--accent);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:.25rem}
+a.open{display:inline-block;margin:1.25rem 0;padding:.75rem 1.25rem;border-radius:.625rem;background:var(--accent);color:var(--bg);font-weight:600;text-decoration:none}
+footer{margin-top:3rem;padding-top:1.25rem;padding-bottom:3rem;border-top:1px solid var(--line);color:var(--soft)}
+</style>
+</head>
+<body>
+<header><img src="../regressio-mark.svg" alt="" width="40" height="40"><a class="name" href="../">regressio</a><a class="lang" hreflang="fr" lang="fr" href="fr/">En français</a></header>
+<main>
+<h1>Regression with the statistics that go with it, in JavaScript</h1>
+<p>regressio is a library for fitting regression models in JavaScript or TypeScript. Besides the coefficients, it gives you what you need to judge them: standard errors, p-values, confidence intervals, R², AIC and a summary table laid out like the one R prints.</p>
+<p>It is for developers who have a small or medium dataset in a web app or a Node script and want an honest answer about it without calling a Python service. It has no dependency, and it installs from npm.</p>
+<p><a class="open" href="../">Open regressio</a></p>
+<h2>What it covers</h2>
+<ul>
+<li>Regression: ordinary least squares, polynomial, ridge, lasso, elastic net, weighted and robust.</li>
+<li>Classification: logistic regression for two classes or more, and nearest neighbours.</li>
+<li>A small feedforward neural network, for either task.</li>
+<li>Diagnostics: residuals, leverage, Cook&#x27;s distance, collinearity, and tests such as Durbin-Watson, Breusch-Pagan and Shapiro-Wilk.</li>
+<li>Preparation: scaling, one-hot encoding, polynomial and interaction terms, missing values.</li>
+<li>Confidence and prediction intervals, and bootstrap estimates of the coefficients.</li>
+</ul>
+<h2>What the page shows</h2>
+<p>The home page runs the library in your browser, on made-up data that is labelled as such. It calls every public function, draws the fitted lines, and prints each value with the time it took and whether it passed its check. Pick a family, such as Diagnostics or Matrix, to read the code that was executed and copy it.</p>
+<p>Everything is computed on your machine. The page has no form to load your own data: to do that, install the library and call it from your code.</p>
+<h2>Can you trust the numbers?</h2>
+<p>The test suite compares the results with published values: the linear regression datasets of the NIST, including the hard ones such as Longley and Filip, and formulas whose exact answer is known.</p>
+<p>When a question has no answer, the library says so. If there are fewer observations than parameters, or if two columns carry the same information, the unpenalized linear models and logistic regression throw an error instead of returning arbitrary coefficients.</p>
+<h2>TypeScript and WebAssembly</h2>
+<p>Ordinary, ridge, weighted and robust regression run in plain TypeScript. The methods that go over the data many times, such as lasso, logistic regression or the bootstrap, switch to a Rust engine compiled to WebAssembly once it has loaded. If WebAssembly is not available, the same call runs in TypeScript with the same results.</p>
+<h2>Questions</h2>
+<h3>Do I have to scale my data first?</h3>
+<p>Not for most models: features are centred and scaled inside the fit, and the coefficients come back on your scale. Ridge regression is the exception, because it penalizes the features as you give them, and the neural network also learns better from scaled data.</p>
+<h3>Why does AIC differ from the value R gives?</h3>
+<p>regressio leaves out a constant term, so its AIC and BIC can be compared with each other but not with those of R or statsmodels.</p>
+<h3>Does it handle missing values?</h3>
+<p>Not silently. Remove the incomplete rows, or fill them with the mean or the median, using the functions provided. Several diagnostics refuse missing values with an error.</p>
+<h3>How do I install it?</h3>
+<p>Run npm install regressio, or the same with bun or pnpm. It works as an ES module and with require, and its types are included. The licence is MIT.</p>
+</main>
+<footer>
+<p><a href="https://github.com/maxgfr/regressio">Source code on GitHub</a>. Made by <a href="https://maxgfr.fr/">Maxime Golfier</a>.</p>
+<p>Other apps: <a href="https://csv-ai-analyzer.maxgfr.fr/">CSV AI Analyzer</a>, <a href="https://feelc.maxgfr.fr/">feelc</a>, <a href="https://webslm.maxgfr.fr/">webslm</a>.</p>
+</footer>
+</body>
+</html>

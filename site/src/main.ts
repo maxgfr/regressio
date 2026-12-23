@@ -144,6 +144,7 @@ app.innerHTML = `
 
     <footer class="site-footer">
       <p>Computed locally in this browser. No dataset leaves this page.</p>
+      <a href="${import.meta.env.BASE_URL}about/">About regressio</a>
       <a href="https://github.com/maxgfr/regressio">Source on GitHub</a>
     </footer>
     <p class="visually-hidden" id="suite-announcement" role="status"></p>

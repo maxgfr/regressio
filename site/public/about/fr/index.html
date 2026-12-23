@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Régression linéaire et statistiques en JavaScript</title>
+<meta name="description" content="Ce que calcule la bibliothèque regressio, comment ses résultats sont comparés aux jeux de données du NIST, et ce que montre sa page de démonstration.">
+<link rel="canonical" href="https://regressio.maxgfr.fr/about/fr/">
+<link rel="alternate" hreflang="en" href="https://regressio.maxgfr.fr/about/">
+<link rel="alternate" hreflang="fr" href="https://regressio.maxgfr.fr/about/fr/">
+<link rel="alternate" hreflang="x-default" href="https://regressio.maxgfr.fr/about/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="regressio">
+<meta property="og:title" content="Régression linéaire et statistiques en JavaScript">
+<meta property="og:description" content="Ce que calcule la bibliothèque regressio, comment ses résultats sont comparés aux jeux de données du NIST, et ce que montre sa page de démonstration.">
+<meta property="og:url" content="https://regressio.maxgfr.fr/about/fr/">
+<meta property="og:image" content="https://regressio.maxgfr.fr/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="fr_FR">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"regressio","url":"https://regressio.maxgfr.fr/","description":"Ce que calcule la bibliothèque regressio, comment ses résultats sont comparés aux jeux de données du NIST, et ce que montre sa page de démonstration.","image":"https://regressio.maxgfr.fr/og.png","applicationCategory":"DeveloperApplication","operatingSystem":"Any","inLanguage":["en"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"sameAs":"https://github.com/maxgfr/regressio","author":{"@type":"Person","name":"Maxime Golfier","url":"https://maxgfr.fr/"}}</script>
+<link rel="icon" href="../../regressio-mark.svg">
+<style>
+:root{color-scheme:light dark;--accent:#1028bd;--bg:#fff;--fg:#17181c;--soft:#5a5d66;--line:#e3e4e8}
+@media (prefers-color-scheme:dark){:root{--accent:color-mix(in oklab,#1028bd 45%,#fff);--bg:#121317;--fg:#eceded;--soft:#a5a8b1;--line:#2b2d34}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:1.0625rem/1.6 system-ui,sans-serif}
+main,header,footer{max-width:42rem;margin:0 auto;padding:0 1.25rem}header{display:flex;align-items:center;gap:.75rem;padding-top:2rem}
+header img{width:2.5rem;height:2.5rem;border-radius:.5rem}header a.name{color:inherit;font-weight:600;text-decoration:none}header a.lang{margin-left:auto}
+h1{font-size:clamp(1.75rem,1.3rem + 2vw,2.5rem);line-height:1.15;letter-spacing:-.02em;margin:2.5rem 0 1rem;text-wrap:balance}
+h2{font-size:1.25rem;line-height:1.3;margin:2.5rem 0 .5rem}h3{font-size:1.0625rem;margin:1.25rem 0 .25rem}p{margin:.5rem 0;text-wrap:pretty}ul{padding-left:1.25rem}li{margin:.25rem 0}
+a{color:var(--accent);text-underline-offset:.2em}a:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:.25rem}
+a.open{display:inline-block;margin:1.25rem 0;padding:.75rem 1.25rem;border-radius:.625rem;background:var(--accent);color:var(--bg);font-weight:600;text-decoration:none}
+footer{margin-top:3rem;padding-top:1.25rem;padding-bottom:3rem;border-top:1px solid var(--line);color:var(--soft)}
+</style>
+</head>
+<body>
+<header><img src="../../regressio-mark.svg" alt="" width="40" height="40"><a class="name" href="../../">regressio</a><a class="lang" hreflang="en" lang="en" href="../">In English</a></header>
+<main>
+<h1>Faire une régression en JavaScript, statistiques comprises</h1>
+<p>regressio est une bibliothèque pour ajuster des modèles de régression en JavaScript ou en TypeScript. En plus des coefficients, elle donne de quoi les juger : erreurs types, valeurs p, intervalles de confiance, R², AIC, et un tableau récapitulatif présenté comme celui de R.</p>
+<p>Elle s’adresse aux développeurs qui ont un jeu de données petit ou moyen dans une app web ou un script Node, et qui veulent une réponse honnête sans passer par un service Python. Elle n’a aucune dépendance et s’installe depuis npm. Sa documentation est en anglais.</p>
+<p><a class="open" href="../../">Ouvrir regressio</a></p>
+<h2>Ce qu’elle couvre</h2>
+<ul>
+<li>La régression : moindres carrés ordinaires, polynomiale, ridge, lasso, elastic net, pondérée et robuste.</li>
+<li>La classification : régression logistique à deux classes ou plus, et plus proches voisins.</li>
+<li>Un petit réseau de neurones, pour l’une ou l’autre tâche.</li>
+<li>Les diagnostics : résidus, levier, distance de Cook, colinéarité, et des tests comme Durbin-Watson, Breusch-Pagan et Shapiro-Wilk.</li>
+<li>La préparation : mise à l’échelle, encodage one-hot, termes polynomiaux et d’interaction, valeurs manquantes.</li>
+<li>Les intervalles de confiance et de prédiction, et l’estimation des coefficients par bootstrap.</li>
+</ul>
+<h2>Ce que montre la page</h2>
+<p>La page d’accueil exécute la bibliothèque dans votre navigateur, sur des données inventées et présentées comme telles. Elle appelle chaque fonction publique, trace les droites ajustées, et affiche chaque valeur avec sa durée de calcul et le résultat de sa vérification. Choisissez une famille, par exemple Diagnostics ou Matrix, pour lire le code exécuté et le copier.</p>
+<p>Tout est calculé sur votre machine. La page ne permet pas de charger vos propres données : pour cela, installez la bibliothèque et appelez-la depuis votre code.</p>
+<h2>Peut-on se fier aux chiffres ?</h2>
+<p>Les tests comparent les résultats à des valeurs publiées : les jeux de données de régression linéaire du NIST, y compris les plus difficiles comme Longley et Filip, et des formules dont la réponse exacte est connue.</p>
+<p>Quand une question n’a pas de réponse, la bibliothèque le dit. S’il y a moins d’observations que de paramètres, ou si deux colonnes portent la même information, les modèles linéaires sans pénalité et la régression logistique lèvent une erreur au lieu de renvoyer des coefficients arbitraires.</p>
+<h2>TypeScript et WebAssembly</h2>
+<p>Les régressions ordinaire, ridge, pondérée et robuste s’exécutent en TypeScript. Les méthodes qui parcourent les données de nombreuses fois, comme le lasso, la régression logistique ou le bootstrap, passent à un moteur Rust compilé en WebAssembly dès qu’il est chargé. Si WebAssembly n’est pas disponible, le même appel s’exécute en TypeScript et donne les mêmes résultats.</p>
+<h2>Questions</h2>
+<h3>Faut-il mettre ses données à l’échelle avant ?</h3>
+<p>Pas pour la plupart des modèles : les variables sont centrées et réduites pendant l’ajustement, et les coefficients reviennent dans votre échelle. La régression ridge fait exception, car elle pénalise les variables telles que vous les donnez ; le réseau de neurones apprend mieux, lui aussi, sur des données réduites.</p>
+<h3>Pourquoi l’AIC diffère-t-il de celui de R ?</h3>
+<p>regressio laisse de côté un terme constant. Ses AIC et BIC se comparent entre eux, pas à ceux de R ou de statsmodels.</p>
+<h3>Et les valeurs manquantes ?</h3>
+<p>Elles ne sont pas traitées en silence. Retirez les lignes incomplètes, ou remplacez les valeurs par la moyenne ou la médiane, avec les fonctions fournies. Plusieurs diagnostics refusent les valeurs manquantes par une erreur.</p>
+<h3>Comment l’installer ?</h3>
+<p>Avec npm install regressio, ou l’équivalent pour bun ou pnpm. Elle s’utilise comme module ES ou avec require, et ses types sont inclus. La licence est MIT.</p>
+</main>
+<footer>
+<p><a href="https://github.com/maxgfr/regressio">Code source sur GitHub</a>. Fait par <a href="https://maxgfr.fr/">Maxime Golfier</a>.</p>
+<p>Autres apps : <a href="https://csv-ai-analyzer.maxgfr.fr/">CSV AI Analyzer</a>, <a href="https://feelc.maxgfr.fr/">feelc</a>, <a href="https://webslm.maxgfr.fr/">webslm</a>.</p>
+</footer>
+</body>
+</html>
