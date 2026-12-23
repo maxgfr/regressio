@@ -1123,6 +1123,8 @@ pre {
     aspect-ratio: 4 / 3;
     padding: 1rem;
     border-bottom: 1px solid var(--graphite);
+    /* The carriage slides in from past the edge: a phone would keep the page that wide */
+    overflow-x: clip;
   }
   .plot-legend {
     position: relative;

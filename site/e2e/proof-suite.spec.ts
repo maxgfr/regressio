@@ -91,6 +91,20 @@ test("replays the proof animation and keeps family selection visible", async ({ 
     .toMatch(/copy-(confirm|error)/);
 });
 
+test("the page stays as wide as a phone while the carriage slides in", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("./");
+  await expect(page.locator("html")).toHaveAttribute("data-suite", "passed", { timeout: 30_000 });
+  const width = await page.locator(".plotter-rail").evaluate((rail) => {
+    const slide = rail.getAnimations()[0];
+    if (!slide) return undefined;
+    slide.pause();
+    slide.currentTime = 0;
+    return document.documentElement.scrollWidth;
+  });
+  expect(width).toBe(390);
+});
+
 test("keeps the completed plot legible with reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("./");
