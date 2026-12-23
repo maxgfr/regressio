@@ -3,7 +3,7 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   root: resolve(import.meta.dirname),
-  base: "/regressio/",
+  base: "/",
   build: {
     outDir: resolve(import.meta.dirname, "../site-dist"),
     emptyOutDir: true,

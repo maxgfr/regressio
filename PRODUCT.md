@@ -28,7 +28,7 @@ Visitors arrive from GitHub or npm, scan an automatic health dashboard, then ope
 
 ## Capabilities and Constraints
 
-- Public static deployment under the GitHub Pages repository subpath.
+- Public static deployment on GitHub Pages, at the root of its own domain (regressio.maxgfr.fr).
 - English interface.
 - Dashboard plus interactive labs.
 - Every public runtime export and public class method has a deterministic demonstration.

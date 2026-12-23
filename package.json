@@ -2,7 +2,7 @@
   "name": "regressio",
   "version": "0.0.1",
   "description": "Zero-dependency TypeScript regression & statistics library: OLS, Ridge, Lasso, Elastic Net, WLS, Robust, Polynomial, and Logistic regression with full statistical outputs, diagnostics, and preprocessing",
-  "homepage": "https://maxgfr.github.io/regressio/",
+  "homepage": "https://regressio.maxgfr.fr/",
   "type": "module",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
