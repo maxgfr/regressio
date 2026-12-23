@@ -186,11 +186,7 @@ button {
 }
 .header-cell {
   justify-content: center;
-}
-.header-cell > span:not(.header-label, .engine-mode) {
-  position: absolute;
-  left: 2rem;
-  bottom: 1.35rem;
+  padding-block: 0.5rem;
 }
 .header-readout {
   color: #595959;
@@ -215,30 +211,14 @@ button {
   line-height: 1;
   text-transform: none;
 }
-.r-engine-heading .header-label {
-  position: absolute;
-  left: 2rem;
-  top: 1rem;
-  font-size: 15px;
-  transform: none;
-}
 .r-engine-heading .header-readout {
   font-size: 11px;
 }
-.r-engine-heading {
-  padding-left: 4px;
-}
 .r-engine-heading .engine-mode {
-  position: absolute;
-  left: 2rem;
-  top: 2.8rem;
   color: #595959;
   font: 11px var(--mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-}
-.r-engine-heading > .header-readout {
-  bottom: 0.85rem;
 }
 .r-engine-heading .header-label {
   font-weight: 400;
@@ -420,7 +400,8 @@ button {
 }
 
 .dataset-note {
-  top: 19%;
+  top: 32%;
+  left: 15%;
   z-index: 2;
   display: flex;
   flex-direction: column;
