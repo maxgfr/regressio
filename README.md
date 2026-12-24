@@ -2,6 +2,8 @@
 
 Zero-dependency TypeScript regression, classification & statistics library with full statistical outputs, diagnostics, and preprocessing. Ships with an optional Rust/WASM engine for the iterative and resampling methods.
 
+[![Demo: 36 noisy points fitted with three lines, their equations and quality checks, then the code that ran, ready to copy](docs/demo.webp)](https://regressio.maxgfr.fr/)
+
 [Open the live browser proof suite](https://regressio.maxgfr.fr/) to run all 37 public exports against synthetic datasets, inspect fitted traces and diagnostics, and confirm the WebAssembly engine is active.
 
 ## Install
