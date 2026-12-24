@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { NeuralNetwork } from "../../src/models/neural-network";
 
 describe("NeuralNetwork", () => {
@@ -134,5 +134,32 @@ describe("NeuralNetwork", () => {
     for (const p of predictions) {
       expect([0, 1]).toContain(p);
     }
+  });
+
+  test("a hidden softmax layer follows the gradient of the loss", () => {
+    // The output reads three softmax units with the same weight. They always add up to 1, so it does
+    // not depend on the hidden weights: their gradient is zero.
+    const draws = [0.9, 0.5, 0.2, 0.75, 0.75, 0.75];
+    const scale = Math.sqrt(6 / 4);
+    const [h1, h2, h3, w] = draws.map((draw) => (2 * draw - 1) * scale) as number[];
+    const random = spyOn(Math, "random").mockImplementation(() => draws.shift()!);
+    const learningRate = 0.1;
+    const model = new NeuralNetwork({
+      layers: [{ units: 3, activation: "softmax" }],
+      learningRate,
+      epochs: 1,
+    });
+    try {
+      model.fit([[1]], [0]);
+    } finally {
+      random.mockRestore();
+    }
+
+    // One step moves the output weights and the output bias only
+    const exps = [h1!, h2!, h3!].map(Math.exp);
+    const total = exps.reduce((sum, e) => sum + e, 0);
+    const squares = exps.reduce((sum, e) => sum + (e / total) ** 2, 0);
+    const step = learningRate * w!;
+    expect(model.predict([[1]])[0]).toBeCloseTo(w! - step * squares - step, 12);
   });
 });

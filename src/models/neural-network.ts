@@ -220,7 +220,15 @@ export class NeuralNetwork {
         for (let k = 0; k < nextLayer.units; k++) {
           sum += nextDelta[k]! * nextLayer.weights[j * nextLayer.units + k]!;
         }
-        delta[j] = sum * this.activationDerivative(output[j]!, layer.activation);
+        delta[j] = sum;
+      }
+      // Each softmax output depends on every unit of the layer, not only on its own.
+      const shared =
+        layer.activation === "softmax"
+          ? delta.reduce((total, sum, j) => total + sum * output[j]!, 0)
+          : 0;
+      for (let j = 0; j < layer.units; j++) {
+        delta[j] = (delta[j]! - shared) * this.activationDerivative(output[j]!, layer.activation);
       }
       deltas[l] = delta;
     }
@@ -285,7 +293,7 @@ export class NeuralNetwork {
       case "linear":
         return 1;
       case "softmax":
-        return output * (1 - output); // simplified for cross-entropy loss
+        return output; // the rest of its derivative is shared by the layer: see backward()
     }
   }
 
