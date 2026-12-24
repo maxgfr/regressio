@@ -73,3 +73,15 @@ describe("predictionInterval", () => {
     expect(pi[0]!.upper).toBeGreaterThan(pi[0]!.predicted);
   });
 });
+
+test("both intervals refuse a row with another number of features", () => {
+  const X = [[0], [1], [2], [3]];
+  const y = [0, 1, 1, 2];
+  const yHat = new LinearRegression().fit(X, y).predict(X);
+  for (const interval of [confidenceInterval, predictionInterval]) {
+    // The rows of a design matrix start with a column of ones: only that one would be read
+    expect(() => interval(X, y, yHat, [[1, 3]], [2])).toThrow("2 features, expected 1");
+    expect(() => interval(X, y, yHat, [[3], []], [2, 2])).toThrow("0 features, expected 1");
+    expect(interval(X, y, yHat, [], [])).toEqual([]);
+  }
+});

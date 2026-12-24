@@ -1,7 +1,7 @@
 import { LinearDesign } from "../core/design";
 import { tInverseCDF } from "../core/distributions";
 import { norm2 } from "../core/scale";
-import { normalizeModelInput } from "../models/input-validation";
+import { normalizeModelInput, validateFeatureCount } from "../models/input-validation";
 import type { DataMatrix, DataVector, PredictionInterval } from "../types";
 
 /**
@@ -18,6 +18,7 @@ export function confidenceInterval(
   alpha = 0.05,
 ): PredictionInterval[] {
   const { s, design, df } = computeBase(X, y, yHat, fitIntercept);
+  for (const row of newX) validateFeatureCount([row], X[0]!.length);
   const tCrit = tInverseCDF(1 - alpha / 2, df);
 
   return newX.map((row, idx) => {
@@ -46,6 +47,7 @@ export function predictionInterval(
   alpha = 0.05,
 ): PredictionInterval[] {
   const { s, design, df } = computeBase(X, y, yHat, fitIntercept);
+  for (const row of newX) validateFeatureCount([row], X[0]!.length);
   const tCrit = tInverseCDF(1 - alpha / 2, df);
 
   return newX.map((row, idx) => {
