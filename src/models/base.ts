@@ -257,8 +257,9 @@ export abstract class BaseRegression {
   }
 }
 
+/** Always ends with a space: two long numbers side by side would read as one. */
 function padRight(s: string, len: number): string {
-  return s.length >= len ? s : s + " ".repeat(len - s.length);
+  return `${s} `.padEnd(len);
 }
 
 function significanceStars(p: number): string {

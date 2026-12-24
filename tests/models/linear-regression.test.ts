@@ -86,6 +86,24 @@ describe("LinearRegression", () => {
     expect(s).toContain("R-squared:");
   });
 
+  test("summary keeps the numbers of a line apart however long they are", () => {
+    const model = new LinearRegression();
+    model.fit([2001, 2002, 2003, 2004, 2005], [1.2e9, 1.35e9, 1.41e9, 1.6e9, 1.66e9]);
+    const { standardErrors, tStatistics, pValues } = model.statistics();
+
+    const line = model
+      .summary()
+      .split("\n")
+      .find((l) => l.startsWith("(Intercept)"))!;
+    expect(line.split(/ +/).slice(0, 5)).toEqual([
+      "(Intercept)",
+      model.intercept.toFixed(4),
+      standardErrors[0]!.toFixed(4),
+      tStatistics[0]!.toFixed(2),
+      pValues[0]!.toFixed(4),
+    ]);
+  });
+
   test("throws if not fitted", () => {
     const model = new LinearRegression();
     expect(() => model.coefficients).toThrow("not been fitted");
