@@ -81,7 +81,7 @@ export class LogisticRegression {
     const coefficients = scales.map((scale, j) => beta[j + 1]! / scale);
     this._fit = linearFit(coefficients, means, beta[0]!);
     this._nFeatures = p;
-    this._y = y;
+    this._y = [...y];
     this._fitted = true;
     this._probabilities = this.predictProbability(Xmat);
     return this;

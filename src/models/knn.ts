@@ -44,8 +44,9 @@ export class KNearestNeighbors {
     if (Xmat.length < this._k) {
       throw new Error(`Need at least k=${this._k} samples, got ${Xmat.length}`);
     }
-    this._X = Xmat;
-    this._y = y;
+    // Copies: they are the model, and the caller may go on to change its arrays.
+    this._X = Xmat.map((row) => [...row]);
+    this._y = [...y];
     this._nFeatures = Xmat[0]!.length;
     this._fitted = true;
     return this;

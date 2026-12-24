@@ -152,8 +152,8 @@ export class MulticlassLogisticRegression {
     this._fits = fits;
     this._classes = classes;
     this._nFeatures = scales.length;
-    this._X = Xmat;
-    this._y = y;
+    this._X = Xmat.map((row) => [...row]);
+    this._y = [...y];
     this._fitted = true;
     return this;
   }

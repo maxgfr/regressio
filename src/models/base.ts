@@ -239,8 +239,9 @@ export abstract class BaseRegression {
     yHat: DataVector = predictLinear(fit, X),
     weights?: DataVector,
   ): void {
-    this._X = X;
-    this._y = y;
+    // Copies: the caller may go on to change its arrays, and statistics() reads them again.
+    this._X = X.map((row) => [...row]);
+    this._y = [...y];
     this._yHat = yHat;
     this._sampleWeights = weights;
     this._nFeatures = X[0]!.length;

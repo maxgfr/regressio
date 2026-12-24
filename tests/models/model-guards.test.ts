@@ -302,6 +302,22 @@ describe("failed refit", () => {
       }
     });
 
+    test(`${name} does not change with the arrays it was fitted on`, () => {
+      const rows = X.map((row) => [...row]);
+      const values = [...target];
+      model.fit(rows, values);
+      const snapshot = () =>
+        structuredClone([model.predict(X), (state ?? linear)(model as never)] as unknown[]);
+      const before = snapshot();
+      rows.forEach((row) => {
+        row[0] = 100 - row[0]!;
+      });
+      rows.push([7]);
+      values.reverse();
+      values.push(1);
+      expect(snapshot()).toEqual(before);
+    });
+
     test(`${name} stays unfitted when its first fit fails`, () => {
       // biome-ignore lint/suspicious/noExplicitAny: every constructor takes its own options
       const Model = model.constructor as any;
