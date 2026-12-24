@@ -128,6 +128,10 @@ export class NeuralNetwork {
       }
     }
 
+    if (!layers.every((l) => l.weights.every(Number.isFinite) && l.biases.every(Number.isFinite))) {
+      throw new Error("The training diverged: standardize the features or lower learningRate");
+    }
+
     this._layers = layers;
     this._classes = classes;
     this._nFeatures = inputSize;

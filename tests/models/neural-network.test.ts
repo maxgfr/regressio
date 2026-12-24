@@ -162,4 +162,13 @@ describe("NeuralNetwork", () => {
     const step = learningRate * w!;
     expect(model.predict([[1]])[0]).toBeCloseTo(w! - step * squares - step, 12);
   });
+
+  test("a training that diverges throws and keeps the previous network", () => {
+    const model = new NeuralNetwork({ layers: [] });
+    model.fit([0, 1, 2, 3], [0, 2, 4, 6]);
+    const before = model.predict([1, 2]);
+    // Years as they are, with the default learning rate: the weights overflow
+    expect(() => model.fit([2000, 2001, 2002, 2003], [10, 12, 14, 16])).toThrow("diverged");
+    expect(model.predict([1, 2])).toEqual(before);
+  });
 });
